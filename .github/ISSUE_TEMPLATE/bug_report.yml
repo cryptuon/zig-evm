@@ -1,0 +1,41 @@
+name: Bug report
+description: Wrong execution result, wrong gas, a crash, a build failure, or a bindings problem.
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - Interpreter (opcodes, gas, memory, calls)
+        - Precompiles
+        - Block-STM engine / parallel execution
+        - C ABI (include/zigevm.h, src/ffi.zig)
+        - Python bindings
+        - Rust bindings
+        - JavaScript bindings
+        - Build / CI
+        - Documentation
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you expected, and what happened instead. For execution bugs, say what another client (geth, revm, evm.codes playground) returns for the same input.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Bytecode (hex), calldata, gas limit and pre-state, or a failing `zig build test` case.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Versions
+      description: Commit, `zig version`, OS and CPU architecture.
+    validations:
+      required: true

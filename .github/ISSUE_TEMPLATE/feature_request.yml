@@ -1,0 +1,16 @@
+name: Feature request
+description: Suggest an opcode, EIP, precompile, binding or tooling improvement.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What you want to do
+      description: The use case, and what stops you today. Link the EIP if there is one.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: How you would change it. Design questions about the parallel engine or fork targets belong in the RFC discussions in Ideas.

@@ -27,7 +27,7 @@ Smaller, well-described PRs are merged faster than large multi-purpose ones.
 ## Code style
 
 - Match the existing style in the file you're editing.
-- If the repo has a formatter or linter configured (`rustfmt`, `black`, `prettier`, etc.), run it before pushing.
+- Run `zig fmt` on the files you change (and `cargo fmt` / `black` in the bindings).
 - Add type annotations where the language supports them.
 - Avoid drive-by reformatting unrelated code in the same PR.
 
@@ -48,20 +48,41 @@ Smaller, well-described PRs are merged faster than large multi-purpose ones.
 - Platform-specific bug reports
 - Real-world usage notes
 
+## Building and testing
+
+You need Zig **0.15.2**. `AGENTS.md` lists every command CI runs; at minimum:
+
+```sh
+zig build test
+zig build engine-test
+zig build recording-test
+zig build compliance
+```
+
+EVM semantics follow the Yellow Paper and the execution specs. If an existing
+test disagrees with the spec, fix the test in the same PR and say so. Do not
+add performance figures to the docs without a reproducible benchmark.
+
+## Pick an issue
+
+- All open work is on the public roadmap board: https://github.com/orgs/cryptuon/projects/1
+- Labels: [`good first issue`](https://github.com/cryptuon/zig-evm/labels/good%20first%20issue) for small, self-contained items; [`help wanted`](https://github.com/cryptuon/zig-evm/labels/help%20wanted) for work the maintainers would welcome; [`agent-ready`](https://github.com/cryptuon/zig-evm/labels/agent-ready) for issues that name the files involved and have "Done when" criteria, suitable for a coding agent.
+- Comment on an issue to claim it before you start, keep the PR to one issue, and reference it with `Fixes #N`.
+- `AGENTS.md` lists the build, test and lint commands and the project layout.
+- The Cryptuon-wide guide is at https://github.com/cryptuon/.github/blob/main/CONTRIBUTING.md.
+- Questions are welcome in [Discussions Q&A](https://github.com/cryptuon/zig-evm/discussions/categories/q-a).
+
 ## Code of conduct
 
-- Be respectful and constructive.
-- Focus on technical merit.
-- Help others learn and improve.
-- Don't tolerate harassment.
+This project follows the Cryptuon [Code of Conduct](https://github.com/cryptuon/.github/blob/main/CODE_OF_CONDUCT.md).
 
 ## Questions
 
-Open an issue tagged `question` if you're unsure about:
+Ask in [Discussions Q&A](https://github.com/cryptuon/zig-evm/discussions/categories/q-a) if you're unsure about:
 
 - Whether a contribution is in scope
 - How to set up the development environment
 - Architecture or design decisions
 - Whether a feature is planned
 
-Reaching the maintainer privately: **me@dipankar.name**.
+Reaching the maintainers privately: **contact@cryptuon.com**. Security reports go through [SECURITY.md](SECURITY.md).

@@ -211,18 +211,11 @@ test "BALANCE: returns account balance" {
 
     try evm.accounts.put(test_address, account);
 
-    // Push the address onto the stack (convert to BigInt format)
-    var address_bigint = BigInt.init(0);
-    for (0..20) |i| {
-        const byte_val = test_address[i];
-        const bit_pos = i * 8;
-        const word_idx = bit_pos / 64;
-        const bit_in_word = bit_pos % 64;
-
-        if (word_idx < 4) {
-            address_bigint.data[word_idx] |= (@as(u64, byte_val) << @intCast(bit_in_word));
-        }
-    }
+    // Push the address onto the stack: an address is the low 20 bytes of the
+    // 256-bit word, big-endian (the layout BALANCE decodes).
+    var addr_word = [_]u8{0} ** 32;
+    @memcpy(addr_word[12..32], &test_address);
+    const address_bigint = BigInt.fromBytes(addr_word);
 
     try evm.stack.push(evm.allocator, address_bigint);
 

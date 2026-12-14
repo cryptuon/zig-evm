@@ -3,11 +3,14 @@ name: CI
 on:
   push:
     branches: [main, develop]
+    tags: ['v*']
   pull_request:
     branches: [main]
 
 env:
-  ZIG_VERSION: "0.13.0"
+  # The code targets the Zig 0.15 standard library. Zig 0.16+ is not yet
+  # supported (build.zig and std.Io changes); see the issue tracker.
+  ZIG_VERSION: "0.15.2"
 
 jobs:
   test:
@@ -17,27 +20,26 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        include:
-          - os: ubuntu-latest
-            zig_target: x86_64-linux
-          - os: macos-latest
-            zig_target: aarch64-macos
-          - os: windows-latest
-            zig_target: x86_64-windows
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Zig
-        uses: goto-bus-stop/setup-zig@v2
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: ${{ env.ZIG_VERSION }}
 
-      - name: Run Tests
+      - name: Unit tests
         run: zig build test
 
-      - name: Run Compliance Tests
+      - name: Block-STM engine tests
+        run: zig build engine-test
+
+      - name: Access-recording and replay tests
+        run: zig build recording-test
+
+      - name: Built-in compliance vectors
         run: zig build compliance
 
   build:
@@ -51,45 +53,50 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Zig
-        uses: goto-bus-stop/setup-zig@v2
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: ${{ env.ZIG_VERSION }}
 
-      - name: Build Executable
+      - name: Build and run CLI demo
         run: zig build run -Doptimize=${{ matrix.optimize }}
 
-      - name: Build Libraries
+      - name: Build libraries
         run: zig build lib -Doptimize=${{ matrix.optimize }}
 
-      - name: Upload Artifacts
-        uses: actions/upload-artifact@v4
+      - name: Upload artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: zigevm-${{ matrix.os }}-${{ matrix.optimize }}
           path: |
             zig-out/lib/*
             zig-out/include/*
+          if-no-files-found: error
 
   benchmark:
-    name: Benchmark
+    name: Benchmark smoke run
     runs-on: ubuntu-latest
     needs: test
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Zig
-        uses: goto-bus-stop/setup-zig@v2
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: ${{ env.ZIG_VERSION }}
 
-      - name: Run Benchmarks
+      # These only check that the benchmark programs build and terminate.
+      # Shared CI runners are too noisy for the numbers to mean anything.
+      - name: Run benchmarks
+        timeout-minutes: 10
         run: zig build benchmark -Doptimize=ReleaseFast
 
-      - name: Run Parallel Demo
+      - name: Run parallel demo
+        timeout-minutes: 10
         run: zig build parallel-opt -Doptimize=ReleaseFast
 
   python-bindings:
@@ -99,31 +106,37 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Zig
-        uses: goto-bus-stop/setup-zig@v2
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: ${{ env.ZIG_VERSION }}
 
       - name: Setup Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
-          python-version: "3.11"
+          python-version: "3.12"
 
-      - name: Build Library
+      - name: Build library
         run: zig build lib -Doptimize=ReleaseFast
 
-      - name: Install Python Dependencies
-        run: |
-          cd bindings/python
-          pip install -e .
-          pip install pytest
+      - name: Install bindings
+        run: pip install -e bindings/python
 
-      - name: Run Python Tests
+      - name: Smoke test
+        working-directory: bindings/python
         run: |
-          cd bindings/python
-          python -c "from zigevm import EVM; print('Import successful')"
+          python - <<'EOF'
+          from zigevm import EVM
+          evm = EVM()
+          evm.set_gas_limit(100000)
+          # PUSH1 3, PUSH1 10, SUB, PUSH1 0, MSTORE, PUSH1 32, PUSH1 0, RETURN
+          result = evm.execute(bytes([0x60, 3, 0x60, 10, 0x03, 0x60, 0, 0x52, 0x60, 32, 0x60, 0, 0xf3]))
+          assert result.success, result
+          assert int.from_bytes(result.return_data, "big") == 7, result.return_data.hex()
+          print("ok")
+          EOF
 
   rust-bindings:
     name: Rust Bindings
@@ -132,65 +145,55 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Zig
-        uses: goto-bus-stop/setup-zig@v2
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: ${{ env.ZIG_VERSION }}
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
-      - name: Build Library
+      - name: Build library
         run: zig build lib -Doptimize=ReleaseFast
 
-      - name: Build Rust Bindings
-        run: |
-          cd bindings/rust/zigevm
-          cargo build --release
-
-      - name: Run Rust Tests
-        run: |
-          cd bindings/rust/zigevm
-          cargo test --release
+      - name: Build and test bindings
+        working-directory: bindings/rust
+        run: cargo test --release
 
   js-bindings:
     name: JavaScript Bindings
     runs-on: ubuntu-latest
     needs: build
+    # Skipped until the bindings move off the unmaintained ffi-napi package
+    # and gain a real test suite. Set the repository variable
+    # ZIGEVM_JS_BINDINGS=true to run it. Tracked in the issue tracker.
+    if: ${{ vars.ZIGEVM_JS_BINDINGS == 'true' }}
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Zig
-        uses: goto-bus-stop/setup-zig@v2
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: ${{ env.ZIG_VERSION }}
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: "20"
+          node-version: "22"
 
-      - name: Build Library
+      - name: Build library
         run: zig build lib -Doptimize=ReleaseFast
 
-      - name: Install Dependencies
+      - name: Install, build and test
+        working-directory: bindings/js
         run: |
-          cd bindings/js
           npm install
-
-      - name: Build Bindings
-        run: |
-          cd bindings/js
-          npm run build || true
-
-      - name: Run Tests
-        run: |
-          cd bindings/js
-          npm test || true
+          npm run build
+          npm test
 
   cross-compile:
     name: Cross Compile
@@ -206,40 +209,43 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Zig
-        uses: goto-bus-stop/setup-zig@v2
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: ${{ env.ZIG_VERSION }}
 
-      - name: Cross Compile
+      - name: Cross compile
         run: zig build lib -Dtarget=${{ matrix.target }} -Doptimize=ReleaseFast
 
-      - name: Upload Cross-Compiled Artifacts
-        uses: actions/upload-artifact@v4
+      - name: Upload cross-compiled artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: zigevm-${{ matrix.target }}
           path: |
             zig-out/lib/*
             zig-out/include/*
+          if-no-files-found: error
 
   release:
     name: Release
     runs-on: ubuntu-latest
     needs: [test, build, cross-compile]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Download All Artifacts
-        uses: actions/download-artifact@v4
+      - name: Download all artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: artifacts
 
-      - name: Create Release Archives
+      - name: Create release archives
         run: |
           cd artifacts
           for dir in */; do
@@ -247,8 +253,8 @@ jobs:
             tar -czvf "${name}.tar.gz" "$dir"
           done
 
-      - name: Create Release
-        uses: softprops/action-gh-release@v1
+      - name: Create release
+        uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # v1
         with:
           files: artifacts/*.tar.gz
           generate_release_notes: true

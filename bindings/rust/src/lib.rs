@@ -15,7 +15,7 @@
 //! evm.set_balance(&address, 1_000_000_000_000_000_000u128).unwrap(); // 1 ETH
 //!
 //! // Execute bytecode
-//! let bytecode = hex::decode("6001600101").unwrap(); // PUSH1 1, PUSH1 1, ADD
+//! let bytecode = [0x60, 0x01, 0x60, 0x01, 0x01]; // PUSH1 1, PUSH1 1, ADD
 //! let result = evm.execute(&bytecode, &[]).unwrap();
 //!
 //! println!("Success: {}", result.success);

@@ -64,14 +64,14 @@ fn getGlobalAllocator() std.mem.Allocator {
 
 /// Create a new EVM instance
 /// Returns opaque handle or null on failure
-export fn evm_create() callconv(.C) ?*anyopaque {
+export fn evm_create() callconv(.c) ?*anyopaque {
     const allocator = getGlobalAllocator();
     const evm = EVM.init(allocator) catch return null;
     return @ptrCast(evm);
 }
 
 /// Destroy an EVM instance and free resources
-export fn evm_destroy(handle: ?*anyopaque) callconv(.C) void {
+export fn evm_destroy(handle: ?*anyopaque) callconv(.c) void {
     if (handle) |h| {
         const evm: *EVM = @ptrCast(@alignCast(h));
         evm.deinit();
@@ -79,7 +79,7 @@ export fn evm_destroy(handle: ?*anyopaque) callconv(.C) void {
 }
 
 /// Reset EVM state for new execution
-export fn evm_reset(handle: ?*anyopaque) callconv(.C) void {
+export fn evm_reset(handle: ?*anyopaque) callconv(.c) void {
     if (handle) |h| {
         const evm: *EVM = @ptrCast(@alignCast(h));
         evm.pc = 0;
@@ -97,7 +97,7 @@ export fn evm_reset(handle: ?*anyopaque) callconv(.C) void {
 // ============================================================
 
 /// Set gas limit for execution
-export fn evm_set_gas_limit(handle: ?*anyopaque, gas_limit: u64) callconv(.C) void {
+export fn evm_set_gas_limit(handle: ?*anyopaque, gas_limit: u64) callconv(.c) void {
     if (handle) |h| {
         const evm: *EVM = @ptrCast(@alignCast(h));
         evm.setGasLimit(gas_limit);
@@ -105,7 +105,7 @@ export fn evm_set_gas_limit(handle: ?*anyopaque, gas_limit: u64) callconv(.C) vo
 }
 
 /// Set block number
-export fn evm_set_block_number(handle: ?*anyopaque, number: u64) callconv(.C) void {
+export fn evm_set_block_number(handle: ?*anyopaque, number: u64) callconv(.c) void {
     if (handle) |h| {
         const evm: *EVM = @ptrCast(@alignCast(h));
         evm.block_number = number;
@@ -113,7 +113,7 @@ export fn evm_set_block_number(handle: ?*anyopaque, number: u64) callconv(.C) vo
 }
 
 /// Set block timestamp
-export fn evm_set_timestamp(handle: ?*anyopaque, timestamp: u64) callconv(.C) void {
+export fn evm_set_timestamp(handle: ?*anyopaque, timestamp: u64) callconv(.c) void {
     if (handle) |h| {
         const evm: *EVM = @ptrCast(@alignCast(h));
         evm.block_timestamp = timestamp;
@@ -121,7 +121,7 @@ export fn evm_set_timestamp(handle: ?*anyopaque, timestamp: u64) callconv(.C) vo
 }
 
 /// Set chain ID
-export fn evm_set_chain_id(handle: ?*anyopaque, chain_id: u64) callconv(.C) void {
+export fn evm_set_chain_id(handle: ?*anyopaque, chain_id: u64) callconv(.c) void {
     if (handle) |h| {
         const evm: *EVM = @ptrCast(@alignCast(h));
         evm.chain_id = chain_id;
@@ -129,7 +129,7 @@ export fn evm_set_chain_id(handle: ?*anyopaque, chain_id: u64) callconv(.C) void
 }
 
 /// Set coinbase (block producer) address
-export fn evm_set_coinbase(handle: ?*anyopaque, addr: [*]const u8) callconv(.C) void {
+export fn evm_set_coinbase(handle: ?*anyopaque, addr: [*]const u8) callconv(.c) void {
     if (handle) |h| {
         const evm: *EVM = @ptrCast(@alignCast(h));
         @memcpy(&evm.coinbase, addr[0..20]);
@@ -137,7 +137,7 @@ export fn evm_set_coinbase(handle: ?*anyopaque, addr: [*]const u8) callconv(.C) 
 }
 
 /// Set current contract address
-export fn evm_set_address(handle: ?*anyopaque, addr: [*]const u8) callconv(.C) void {
+export fn evm_set_address(handle: ?*anyopaque, addr: [*]const u8) callconv(.c) void {
     if (handle) |h| {
         const evm: *EVM = @ptrCast(@alignCast(h));
         @memcpy(&evm.current_address, addr[0..20]);
@@ -145,7 +145,7 @@ export fn evm_set_address(handle: ?*anyopaque, addr: [*]const u8) callconv(.C) v
 }
 
 /// Set caller (msg.sender) address
-export fn evm_set_caller(handle: ?*anyopaque, addr: [*]const u8) callconv(.C) void {
+export fn evm_set_caller(handle: ?*anyopaque, addr: [*]const u8) callconv(.c) void {
     if (handle) |h| {
         const evm: *EVM = @ptrCast(@alignCast(h));
         @memcpy(&evm.caller_address, addr[0..20]);
@@ -153,7 +153,7 @@ export fn evm_set_caller(handle: ?*anyopaque, addr: [*]const u8) callconv(.C) vo
 }
 
 /// Set origin (tx.origin) address
-export fn evm_set_origin(handle: ?*anyopaque, addr: [*]const u8) callconv(.C) void {
+export fn evm_set_origin(handle: ?*anyopaque, addr: [*]const u8) callconv(.c) void {
     if (handle) |h| {
         const evm: *EVM = @ptrCast(@alignCast(h));
         @memcpy(&evm.origin_address, addr[0..20]);
@@ -161,7 +161,7 @@ export fn evm_set_origin(handle: ?*anyopaque, addr: [*]const u8) callconv(.C) vo
 }
 
 /// Set call value (msg.value) - 32 bytes big-endian
-export fn evm_set_value(handle: ?*anyopaque, value: [*]const u8) callconv(.C) void {
+export fn evm_set_value(handle: ?*anyopaque, value: [*]const u8) callconv(.c) void {
     if (handle) |h| {
         const evm: *EVM = @ptrCast(@alignCast(h));
         var bytes: [32]u8 = undefined;
@@ -175,7 +175,7 @@ export fn evm_set_value(handle: ?*anyopaque, value: [*]const u8) callconv(.C) vo
 // ============================================================
 
 /// Set account balance - addr is 20 bytes, balance is 32 bytes big-endian
-export fn evm_set_balance(handle: ?*anyopaque, addr: [*]const u8, balance: [*]const u8) callconv(.C) EVMError {
+export fn evm_set_balance(handle: ?*anyopaque, addr: [*]const u8, balance: [*]const u8) callconv(.c) EVMError {
     const h = handle orelse return EVMError.INVALID_ARGUMENT;
     const evm: *EVM = @ptrCast(@alignCast(h));
 
@@ -201,7 +201,7 @@ export fn evm_set_balance(handle: ?*anyopaque, addr: [*]const u8, balance: [*]co
 }
 
 /// Set account code
-export fn evm_set_code(handle: ?*anyopaque, addr: [*]const u8, code: [*]const u8, code_len: usize) callconv(.C) EVMError {
+export fn evm_set_code(handle: ?*anyopaque, addr: [*]const u8, code: [*]const u8, code_len: usize) callconv(.c) EVMError {
     const h = handle orelse return EVMError.INVALID_ARGUMENT;
     const evm: *EVM = @ptrCast(@alignCast(h));
 
@@ -225,7 +225,7 @@ export fn evm_set_code(handle: ?*anyopaque, addr: [*]const u8, code: [*]const u8
 }
 
 /// Set storage value - key and value are 32 bytes big-endian
-export fn evm_set_storage(handle: ?*anyopaque, addr: [*]const u8, key: [*]const u8, value: [*]const u8) callconv(.C) EVMError {
+export fn evm_set_storage(handle: ?*anyopaque, addr: [*]const u8, key: [*]const u8, value: [*]const u8) callconv(.c) EVMError {
     const h = handle orelse return EVMError.INVALID_ARGUMENT;
     const evm: *EVM = @ptrCast(@alignCast(h));
 
@@ -258,7 +258,7 @@ export fn evm_set_storage(handle: ?*anyopaque, addr: [*]const u8, key: [*]const 
 }
 
 /// Get storage value - returns 32 bytes via out parameter
-export fn evm_get_storage(handle: ?*anyopaque, addr: [*]const u8, key: [*]const u8, out: [*]u8) callconv(.C) EVMError {
+export fn evm_get_storage(handle: ?*anyopaque, addr: [*]const u8, key: [*]const u8, out: [*]u8) callconv(.c) EVMError {
     const h = handle orelse return EVMError.INVALID_ARGUMENT;
     const evm: *EVM = @ptrCast(@alignCast(h));
 
@@ -294,7 +294,7 @@ export fn evm_execute(
     code_len: usize,
     calldata: [*]const u8,
     calldata_len: usize,
-) callconv(.C) EVMResult {
+) callconv(.c) EVMResult {
     const h = handle orelse return EVMResult{
         .success = false,
         .error_code = EVMError.INVALID_ARGUMENT,
@@ -353,28 +353,28 @@ export fn evm_execute(
 // ============================================================
 
 /// Get gas used in last execution
-export fn evm_gas_used(handle: ?*anyopaque) callconv(.C) u64 {
+export fn evm_gas_used(handle: ?*anyopaque) callconv(.c) u64 {
     const h = handle orelse return 0;
     const evm: *EVM = @ptrCast(@alignCast(h));
     return evm.gas_used;
 }
 
 /// Get remaining gas after last execution
-export fn evm_gas_remaining(handle: ?*anyopaque) callconv(.C) u64 {
+export fn evm_gas_remaining(handle: ?*anyopaque) callconv(.c) u64 {
     const h = handle orelse return 0;
     const evm: *EVM = @ptrCast(@alignCast(h));
     return evm.gas;
 }
 
 /// Get return data length
-export fn evm_return_data_len(handle: ?*anyopaque) callconv(.C) usize {
+export fn evm_return_data_len(handle: ?*anyopaque) callconv(.c) usize {
     const h = handle orelse return 0;
     const evm: *EVM = @ptrCast(@alignCast(h));
     return evm.return_data.len;
 }
 
 /// Copy return data to buffer
-export fn evm_return_data_copy(handle: ?*anyopaque, out: [*]u8, max_len: usize) callconv(.C) usize {
+export fn evm_return_data_copy(handle: ?*anyopaque, out: [*]u8, max_len: usize) callconv(.c) usize {
     const h = handle orelse return 0;
     const evm: *EVM = @ptrCast(@alignCast(h));
 
@@ -386,14 +386,14 @@ export fn evm_return_data_copy(handle: ?*anyopaque, out: [*]u8, max_len: usize) 
 }
 
 /// Get number of logs emitted
-export fn evm_logs_count(handle: ?*anyopaque) callconv(.C) usize {
+export fn evm_logs_count(handle: ?*anyopaque) callconv(.c) usize {
     const h = handle orelse return 0;
     const evm: *EVM = @ptrCast(@alignCast(h));
     return evm.logs.items.len;
 }
 
 /// Get log address at index
-export fn evm_log_address(handle: ?*anyopaque, index: usize, out: [*]u8) callconv(.C) bool {
+export fn evm_log_address(handle: ?*anyopaque, index: usize, out: [*]u8) callconv(.c) bool {
     const h = handle orelse return false;
     const evm: *EVM = @ptrCast(@alignCast(h));
 
@@ -403,7 +403,7 @@ export fn evm_log_address(handle: ?*anyopaque, index: usize, out: [*]u8) callcon
 }
 
 /// Get log topics count at index
-export fn evm_log_topics_count(handle: ?*anyopaque, index: usize) callconv(.C) usize {
+export fn evm_log_topics_count(handle: ?*anyopaque, index: usize) callconv(.c) usize {
     const h = handle orelse return 0;
     const evm: *EVM = @ptrCast(@alignCast(h));
 
@@ -412,7 +412,7 @@ export fn evm_log_topics_count(handle: ?*anyopaque, index: usize) callconv(.C) u
 }
 
 /// Get log topic at index
-export fn evm_log_topic(handle: ?*anyopaque, log_index: usize, topic_index: usize, out: [*]u8) callconv(.C) bool {
+export fn evm_log_topic(handle: ?*anyopaque, log_index: usize, topic_index: usize, out: [*]u8) callconv(.c) bool {
     const h = handle orelse return false;
     const evm: *EVM = @ptrCast(@alignCast(h));
 
@@ -425,7 +425,7 @@ export fn evm_log_topic(handle: ?*anyopaque, log_index: usize, topic_index: usiz
 }
 
 /// Get log data length at index
-export fn evm_log_data_len(handle: ?*anyopaque, index: usize) callconv(.C) usize {
+export fn evm_log_data_len(handle: ?*anyopaque, index: usize) callconv(.c) usize {
     const h = handle orelse return 0;
     const evm: *EVM = @ptrCast(@alignCast(h));
 
@@ -434,7 +434,7 @@ export fn evm_log_data_len(handle: ?*anyopaque, index: usize) callconv(.C) usize
 }
 
 /// Copy log data at index
-export fn evm_log_data_copy(handle: ?*anyopaque, index: usize, out: [*]u8, max_len: usize) callconv(.C) usize {
+export fn evm_log_data_copy(handle: ?*anyopaque, index: usize, out: [*]u8, max_len: usize) callconv(.c) usize {
     const h = handle orelse return 0;
     const evm: *EVM = @ptrCast(@alignCast(h));
 
@@ -453,14 +453,14 @@ export fn evm_log_data_copy(handle: ?*anyopaque, index: usize, out: [*]u8, max_l
 // ============================================================
 
 /// Get stack depth
-export fn evm_stack_depth(handle: ?*anyopaque) callconv(.C) usize {
+export fn evm_stack_depth(handle: ?*anyopaque) callconv(.c) usize {
     const h = handle orelse return 0;
     const evm: *EVM = @ptrCast(@alignCast(h));
     return evm.stack.items.items.len;
 }
 
 /// Get stack item at index (0 = top), returns 32 bytes
-export fn evm_stack_peek(handle: ?*anyopaque, index: usize, out: [*]u8) callconv(.C) bool {
+export fn evm_stack_peek(handle: ?*anyopaque, index: usize, out: [*]u8) callconv(.c) bool {
     const h = handle orelse return false;
     const evm: *EVM = @ptrCast(@alignCast(h));
 
@@ -478,14 +478,14 @@ export fn evm_stack_peek(handle: ?*anyopaque, index: usize, out: [*]u8) callconv
 // ============================================================
 
 /// Get memory size
-export fn evm_memory_size(handle: ?*anyopaque) callconv(.C) usize {
+export fn evm_memory_size(handle: ?*anyopaque) callconv(.c) usize {
     const h = handle orelse return 0;
     const evm: *EVM = @ptrCast(@alignCast(h));
     return evm.memory.size();
 }
 
 /// Copy memory region
-export fn evm_memory_copy(handle: ?*anyopaque, offset: usize, out: [*]u8, len: usize) callconv(.C) usize {
+export fn evm_memory_copy(handle: ?*anyopaque, offset: usize, out: [*]u8, len: usize) callconv(.c) usize {
     const h = handle orelse return 0;
     const evm: *EVM = @ptrCast(@alignCast(h));
 
@@ -506,7 +506,7 @@ export fn evm_memory_copy(handle: ?*anyopaque, offset: usize, out: [*]u8, len: u
 // ============================================================
 
 /// Get library version string
-export fn evm_version() callconv(.C) [*:0]const u8 {
+export fn evm_version() callconv(.c) [*:0]const u8 {
     return "zig-evm 0.1.0";
 }
 
@@ -572,7 +572,7 @@ pub const BatchStatsFFI = extern struct {
 };
 
 /// Create a batch executor
-export fn batch_create(config: *const BatchConfigFFI) callconv(.C) ?*anyopaque {
+export fn batch_create(config: *const BatchConfigFFI) callconv(.c) ?*anyopaque {
     const allocator = getGlobalAllocator();
 
     const zig_config = BatchConfig{
@@ -591,7 +591,7 @@ export fn batch_create(config: *const BatchConfigFFI) callconv(.C) ?*anyopaque {
 }
 
 /// Destroy a batch executor
-export fn batch_destroy(handle: ?*anyopaque) callconv(.C) void {
+export fn batch_destroy(handle: ?*anyopaque) callconv(.c) void {
     if (handle) |h| {
         const executor: *BatchExecutor = @ptrCast(@alignCast(h));
         executor.deinit();
@@ -606,7 +606,7 @@ export fn batch_set_account(
     nonce: u64,
     code: [*]const u8,
     code_len: usize,
-) callconv(.C) EVMError {
+) callconv(.c) EVMError {
     const h = handle orelse return EVMError.INVALID_ARGUMENT;
     const executor: *BatchExecutor = @ptrCast(@alignCast(h));
 
@@ -626,7 +626,7 @@ export fn batch_set_storage(
     addr: [*]const u8,
     key: [*]const u8,
     value: [*]const u8,
-) callconv(.C) EVMError {
+) callconv(.c) EVMError {
     const h = handle orelse return EVMError.INVALID_ARGUMENT;
     const executor: *BatchExecutor = @ptrCast(@alignCast(h));
 
@@ -649,7 +649,7 @@ export fn batch_execute(
     transactions: [*]const BatchTransactionFFI,
     tx_count: usize,
     stats_out: *BatchStatsFFI,
-) callconv(.C) EVMError {
+) callconv(.c) EVMError {
     const h = handle orelse return EVMError.INVALID_ARGUMENT;
     const executor: *BatchExecutor = @ptrCast(@alignCast(h));
 
@@ -687,14 +687,14 @@ export fn batch_execute(
 }
 
 /// Get number of results from batch execution
-export fn batch_results_count(handle: ?*anyopaque) callconv(.C) usize {
+export fn batch_results_count(handle: ?*anyopaque) callconv(.c) usize {
     const h = handle orelse return 0;
     const executor: *BatchExecutor = @ptrCast(@alignCast(h));
     return executor.getResults().len;
 }
 
 /// Get a specific result from batch execution
-export fn batch_get_result(handle: ?*anyopaque, index: usize, result_out: *BatchResultFFI) callconv(.C) bool {
+export fn batch_get_result(handle: ?*anyopaque, index: usize, result_out: *BatchResultFFI) callconv(.c) bool {
     const h = handle orelse return false;
     const executor: *BatchExecutor = @ptrCast(@alignCast(h));
 
@@ -724,7 +724,7 @@ export fn batch_get_result(handle: ?*anyopaque, index: usize, result_out: *Batch
 }
 
 /// Get result return data
-export fn batch_result_return_data(handle: ?*anyopaque, index: usize, out: [*]u8, max_len: usize) callconv(.C) usize {
+export fn batch_result_return_data(handle: ?*anyopaque, index: usize, out: [*]u8, max_len: usize) callconv(.c) usize {
     const h = handle orelse return 0;
     const executor: *BatchExecutor = @ptrCast(@alignCast(h));
 

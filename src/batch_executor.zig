@@ -147,11 +147,11 @@ pub const BatchExecutor = struct {
     /// Worker threads
     workers: []Thread,
     /// Work queue
-    work_queue: std.ArrayList(WorkUnit),
+    work_queue: std.array_list.Managed(WorkUnit),
     work_mutex: Mutex,
     work_condition: Thread.Condition,
     /// Results
-    results: std.ArrayList(BatchTransactionResult),
+    results: std.array_list.Managed(BatchTransactionResult),
     results_mutex: Mutex,
     /// Shutdown flag
     shutdown: Atomic(bool),
@@ -172,10 +172,10 @@ pub const BatchExecutor = struct {
             .accounts = std.AutoHashMap([20]u8, Account).init(allocator),
             .accounts_mutex = Mutex{},
             .workers = &[_]Thread{},
-            .work_queue = std.ArrayList(WorkUnit).init(allocator),
+            .work_queue = std.array_list.Managed(WorkUnit).init(allocator),
             .work_mutex = Mutex{},
             .work_condition = Thread.Condition{},
-            .results = std.ArrayList(BatchTransactionResult).init(allocator),
+            .results = std.array_list.Managed(BatchTransactionResult).init(allocator),
             .results_mutex = Mutex{},
             .shutdown = Atomic(bool).init(false),
             .active_workers = Atomic(u32).init(0),
@@ -281,7 +281,7 @@ pub const BatchExecutor = struct {
         self.results.clearRetainingCapacity();
 
         // Analyze dependencies
-        var waves = try self.buildExecutionWaves(transactions);
+        const waves = try self.buildExecutionWaves(transactions);
         defer self.allocator.free(waves);
 
         var stats = BatchExecutionStats{
@@ -335,8 +335,8 @@ pub const BatchExecutor = struct {
 
     // Internal: Build execution waves based on dependencies
     fn buildExecutionWaves(self: *BatchExecutor, transactions: []const BatchTransaction) ![][]u32 {
-        var waves = std.ArrayList([]u32).init(self.allocator);
-        var remaining = std.ArrayList(u32).init(self.allocator);
+        var waves = std.array_list.Managed([]u32).init(self.allocator);
+        var remaining = std.array_list.Managed(u32).init(self.allocator);
         defer remaining.deinit();
 
         // Initially all transactions are remaining
@@ -357,7 +357,7 @@ pub const BatchExecutor = struct {
         self.accounts_mutex.unlock();
 
         while (remaining.items.len > 0) {
-            var wave = std.ArrayList(u32).init(self.allocator);
+            var wave = std.array_list.Managed(u32).init(self.allocator);
             var used_addresses = std.AutoHashMap([20]u8, void).init(self.allocator);
             defer used_addresses.deinit();
 

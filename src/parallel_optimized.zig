@@ -459,19 +459,19 @@ pub const MemoryPool = struct {
 
         if (size <= SMALL_SIZE) {
             if (self.small_blocks.items.len > 0) {
-                const block = self.small_blocks.pop();
+                const block = self.small_blocks.pop().?;
                 return block[0..@min(size, block.len)];
             }
             return try self.allocator.alloc(u8, @max(size, SMALL_SIZE));
         } else if (size <= MEDIUM_SIZE) {
             if (self.medium_blocks.items.len > 0) {
-                const block = self.medium_blocks.pop();
+                const block = self.medium_blocks.pop().?;
                 return block[0..@min(size, block.len)];
             }
             return try self.allocator.alloc(u8, @max(size, MEDIUM_SIZE));
         } else if (size <= LARGE_SIZE) {
             if (self.large_blocks.items.len > 0) {
-                const block = self.large_blocks.pop();
+                const block = self.large_blocks.pop().?;
                 return block[0..@min(size, block.len)];
             }
             return try self.allocator.alloc(u8, @max(size, LARGE_SIZE));

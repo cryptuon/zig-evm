@@ -1,9 +1,6 @@
 // Test entrypoint for the serializable parallel-execution engine.
 //
-// Kept separate from test.zig because the legacy compliance test files
-// (tests/eth_compliance.zig, tests/eth_test_loader.zig) and src/call_frame.zig
-// have not yet been migrated to the Zig 0.15.x standard-library API, so the
-// full `zig build test` target does not currently compile. Run these with:
+// Kept as a separate, fast target for the Block-STM engine. Run with:
 //
 //     zig build engine-test
 //

@@ -63,7 +63,7 @@ fn loadVMTestsFromValue(allocator: Allocator, root: json.Value) ![]VMTest {
     }
 
     const obj = root.object;
-    var tests = std.ArrayList(VMTest).init(allocator);
+    var tests = std.array_list.Managed(VMTest).init(allocator);
     errdefer {
         for (tests.items) |*t| {
             t.deinit(allocator);
@@ -123,6 +123,7 @@ fn loadVMTestsFromValue(allocator: Allocator, root: json.Value) ![]VMTest {
             .expected_output = expected_output,
             .expected_gas = expected_gas,
             .expected_logs_hash = null,
+            .owns_buffers = true,
         });
     }
 

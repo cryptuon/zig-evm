@@ -115,23 +115,33 @@ pub const VMTest = struct {
     expected_output: ?[]const u8,
     expected_gas: ?u64,
     expected_logs_hash: ?[32]u8,
+    /// True when name, code, calldata, expected output and account code were
+    /// allocated with the allocator passed to deinit (the JSON loader sets
+    /// this). The built-in vectors use static slices and leave it false.
+    owns_buffers: bool = false,
 
     pub fn deinit(self: *VMTest, allocator: Allocator) void {
-        _ = allocator;
         var pre_iter = self.pre.iterator();
         while (pre_iter.next()) |entry| {
-            var state = entry.value_ptr.*;
-            state.deinit();
+            if (self.owns_buffers) allocator.free(entry.value_ptr.code);
+            entry.value_ptr.deinit();
         }
         self.pre.deinit();
 
         if (self.post) |*post| {
             var post_iter = post.iterator();
             while (post_iter.next()) |entry| {
-                var state = entry.value_ptr.*;
-                state.deinit();
+                if (self.owns_buffers) allocator.free(entry.value_ptr.code);
+                entry.value_ptr.deinit();
             }
             post.deinit();
+        }
+
+        if (self.owns_buffers) {
+            allocator.free(self.name);
+            allocator.free(self.exec.code);
+            allocator.free(self.exec.data);
+            if (self.expected_output) |out| allocator.free(out);
         }
     }
 };
@@ -139,14 +149,14 @@ pub const VMTest = struct {
 /// Ethereum Test Compliance Runner
 pub const ComplianceRunner = struct {
     allocator: Allocator,
-    results: std.ArrayList(TestResult),
+    results: std.array_list.Managed(TestResult),
     stats: TestStats,
     verbose: bool,
 
     pub fn init(allocator: Allocator) ComplianceRunner {
         return .{
             .allocator = allocator,
-            .results = std.ArrayList(TestResult).init(allocator),
+            .results = std.array_list.Managed(TestResult).init(allocator),
             .stats = TestStats.init(),
             .verbose = false,
         };
@@ -238,7 +248,7 @@ pub const ComplianceRunner = struct {
 
                     if (evm.accounts.get(addr)) |actual_account| {
                         // Compare balance
-                        if (!actual_account.balance.eql(expected_state.balance)) {
+                        if (!actual_account.balance.eq(expected_state.balance)) {
                             status = .failed;
                             error_message = "Balance mismatch";
                             break;
@@ -258,7 +268,7 @@ pub const ComplianceRunner = struct {
                             const expected_val = storage_entry.value_ptr.*;
 
                             if (actual_account.storage.get(key)) |actual_val| {
-                                if (!actual_val.eql(expected_val)) {
+                                if (!actual_val.eq(expected_val)) {
                                     status = .failed;
                                     error_message = "Storage value mismatch";
                                     break;
@@ -293,9 +303,9 @@ pub const ComplianceRunner = struct {
             .name = test_case.name,
             .status = status,
             .expected_gas = test_case.expected_gas,
-            .actual_gas = if (exec_result) |_| evm.gas_limit - evm.gas else null,
+            .actual_gas = if (exec_result) |_| evm.gas_limit - evm.gas else |_| null,
             .expected_output = test_case.expected_output,
-            .actual_output = if (exec_result) |_| if (evm.return_data.len > 0) evm.return_data else null else null,
+            .actual_output = if (exec_result) |_| (if (evm.return_data.len > 0) evm.return_data else null) else |_| null,
             .error_message = error_message,
             .execution_time_ns = execution_time,
         };
@@ -328,7 +338,7 @@ pub const ComplianceRunner = struct {
                 allocator.free(result);
                 return error.InvalidHexChar;
             }
-            result[i] = (high.? << 4) | low.?;
+            result[i] = (@as(u8, high.?) << 4) | low.?;
         }
 
         return result;
@@ -461,7 +471,7 @@ pub fn createAddTest(allocator: Allocator) !VMTest {
 
     const test_address = [_]u8{0xaa} ** 20;
 
-    var storage = std.AutoHashMap(BigInt, BigInt).init(allocator);
+    const storage = std.AutoHashMap(BigInt, BigInt).init(allocator);
     try pre.put(test_address, TestAccountState{
         .balance = BigInt.init(1000000),
         .nonce = 0,
@@ -520,7 +530,7 @@ pub fn createMulTest(allocator: Allocator) !VMTest {
 
     const test_address = [_]u8{0xaa} ** 20;
 
-    var storage = std.AutoHashMap(BigInt, BigInt).init(allocator);
+    const storage = std.AutoHashMap(BigInt, BigInt).init(allocator);
     try pre.put(test_address, TestAccountState{
         .balance = BigInt.init(1000000),
         .nonce = 0,
@@ -578,7 +588,7 @@ pub fn createStorageTest(allocator: Allocator) !VMTest {
 
     const test_address = [_]u8{0xaa} ** 20;
 
-    var storage = std.AutoHashMap(BigInt, BigInt).init(allocator);
+    const storage = std.AutoHashMap(BigInt, BigInt).init(allocator);
     try pre.put(test_address, TestAccountState{
         .balance = BigInt.init(1000000),
         .nonce = 0,
@@ -649,7 +659,7 @@ pub fn createCalldataTest(allocator: Allocator) !VMTest {
 
     const test_address = [_]u8{0xaa} ** 20;
 
-    var storage = std.AutoHashMap(BigInt, BigInt).init(allocator);
+    const storage = std.AutoHashMap(BigInt, BigInt).init(allocator);
     try pre.put(test_address, TestAccountState{
         .balance = BigInt.init(1000000),
         .nonce = 0,
@@ -675,7 +685,7 @@ pub fn createCalldataTest(allocator: Allocator) !VMTest {
     }
 
     // Expected output: same as calldata (padded to 32 bytes)
-    var expected_output = try allocator.alloc(u8, 32);
+    const expected_output = try allocator.alloc(u8, 32);
     @memcpy(expected_output, calldata);
 
     return VMTest{

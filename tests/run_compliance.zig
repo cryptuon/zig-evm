@@ -25,7 +25,10 @@ pub fn main() !void {
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
-    const stdout = std.io.getStdOut().writer();
+    var stdout_buffer: [4096]u8 = undefined;
+    var stdout_writer = std.fs.File.stdout().writer(&stdout_buffer);
+    const stdout = &stdout_writer.interface;
+    defer stdout.flush() catch {};
 
     try stdout.print("\n", .{});
     try stdout.print("╔══════════════════════════════════════════════════════════╗\n", .{});
@@ -99,6 +102,7 @@ pub fn main() !void {
 
     // Exit with appropriate code
     if (runner.stats.failed > 0 or runner.stats.errors > 0) {
+        try stdout.flush(); // process.exit skips the deferred flush
         std.process.exit(1);
     }
 }
@@ -143,7 +147,7 @@ fn printTestResult(writer: anytype, result: TestResult) !void {
 
 fn runArithmeticTests(allocator: std.mem.Allocator, runner: *ComplianceRunner, writer: anytype) !void {
     // Test ADD
-    var add_result = try runSimpleTest(allocator, runner, "add_3_5", &[_]u8{
+    const add_result = try runSimpleTest(allocator, runner, "add_3_5", &[_]u8{
         0x60, 0x03, // PUSH1 3
         0x60, 0x05, // PUSH1 5
         0x01, // ADD
@@ -151,7 +155,7 @@ fn runArithmeticTests(allocator: std.mem.Allocator, runner: *ComplianceRunner, w
     try printTestResult(writer, add_result);
 
     // Test SUB
-    var sub_result = try runSimpleTest(allocator, runner, "sub_10_3", &[_]u8{
+    const sub_result = try runSimpleTest(allocator, runner, "sub_10_3", &[_]u8{
         0x60, 0x03, // PUSH1 3
         0x60, 0x0a, // PUSH1 10
         0x03, // SUB
@@ -159,7 +163,7 @@ fn runArithmeticTests(allocator: std.mem.Allocator, runner: *ComplianceRunner, w
     try printTestResult(writer, sub_result);
 
     // Test MUL
-    var mul_result = try runSimpleTest(allocator, runner, "mul_7_8", &[_]u8{
+    const mul_result = try runSimpleTest(allocator, runner, "mul_7_8", &[_]u8{
         0x60, 0x07, // PUSH1 7
         0x60, 0x08, // PUSH1 8
         0x02, // MUL
@@ -167,7 +171,7 @@ fn runArithmeticTests(allocator: std.mem.Allocator, runner: *ComplianceRunner, w
     try printTestResult(writer, mul_result);
 
     // Test DIV
-    var div_result = try runSimpleTest(allocator, runner, "div_100_5", &[_]u8{
+    const div_result = try runSimpleTest(allocator, runner, "div_100_5", &[_]u8{
         0x60, 0x05, // PUSH1 5
         0x60, 0x64, // PUSH1 100
         0x04, // DIV
@@ -175,7 +179,7 @@ fn runArithmeticTests(allocator: std.mem.Allocator, runner: *ComplianceRunner, w
     try printTestResult(writer, div_result);
 
     // Test MOD
-    var mod_result = try runSimpleTest(allocator, runner, "mod_17_5", &[_]u8{
+    const mod_result = try runSimpleTest(allocator, runner, "mod_17_5", &[_]u8{
         0x60, 0x05, // PUSH1 5
         0x60, 0x11, // PUSH1 17
         0x06, // MOD
@@ -183,7 +187,7 @@ fn runArithmeticTests(allocator: std.mem.Allocator, runner: *ComplianceRunner, w
     try printTestResult(writer, mod_result);
 
     // Test EXP
-    var exp_result = try runSimpleTest(allocator, runner, "exp_2_8", &[_]u8{
+    const exp_result = try runSimpleTest(allocator, runner, "exp_2_8", &[_]u8{
         0x60, 0x08, // PUSH1 8
         0x60, 0x02, // PUSH1 2
         0x0a, // EXP
@@ -193,7 +197,7 @@ fn runArithmeticTests(allocator: std.mem.Allocator, runner: *ComplianceRunner, w
 
 fn runStackTests(allocator: std.mem.Allocator, runner: *ComplianceRunner, writer: anytype) !void {
     // Test DUP1
-    var dup1_result = try runSimpleTest(allocator, runner, "dup1_42", &[_]u8{
+    const dup1_result = try runSimpleTest(allocator, runner, "dup1_42", &[_]u8{
         0x60, 0x2a, // PUSH1 42
         0x80, // DUP1
         0x01, // ADD (42 + 42)
@@ -201,7 +205,7 @@ fn runStackTests(allocator: std.mem.Allocator, runner: *ComplianceRunner, writer
     try printTestResult(writer, dup1_result);
 
     // Test SWAP1
-    var swap1_result = try runSimpleTest(allocator, runner, "swap1_order", &[_]u8{
+    const swap1_result = try runSimpleTest(allocator, runner, "swap1_order", &[_]u8{
         0x60, 0x01, // PUSH1 1
         0x60, 0x02, // PUSH1 2
         0x90, // SWAP1
@@ -210,7 +214,7 @@ fn runStackTests(allocator: std.mem.Allocator, runner: *ComplianceRunner, writer
     try printTestResult(writer, swap1_result);
 
     // Test POP
-    var pop_result = try runSimpleTest(allocator, runner, "pop_keep_second", &[_]u8{
+    const pop_result = try runSimpleTest(allocator, runner, "pop_keep_second", &[_]u8{
         0x60, 0x05, // PUSH1 5
         0x60, 0x0a, // PUSH1 10
         0x50, // POP
@@ -220,7 +224,7 @@ fn runStackTests(allocator: std.mem.Allocator, runner: *ComplianceRunner, writer
 
 fn runMemoryTests(allocator: std.mem.Allocator, runner: *ComplianceRunner, writer: anytype) !void {
     // Test MSTORE and MLOAD
-    var mstore_result = try runSimpleTest(allocator, runner, "mstore_mload", &[_]u8{
+    const mstore_result = try runSimpleTest(allocator, runner, "mstore_mload", &[_]u8{
         0x60, 0x42, // PUSH1 0x42
         0x60, 0x00, // PUSH1 0
         0x52, // MSTORE
@@ -230,7 +234,7 @@ fn runMemoryTests(allocator: std.mem.Allocator, runner: *ComplianceRunner, write
     try printTestResult(writer, mstore_result);
 
     // Test MSIZE
-    var msize_result = try runSimpleTest(allocator, runner, "msize_after_mstore", &[_]u8{
+    const msize_result = try runSimpleTest(allocator, runner, "msize_after_mstore", &[_]u8{
         0x60, 0xff, // PUSH1 255
         0x60, 0x00, // PUSH1 0
         0x52, // MSTORE
@@ -241,14 +245,14 @@ fn runMemoryTests(allocator: std.mem.Allocator, runner: *ComplianceRunner, write
 
 fn runComparisonTests(allocator: std.mem.Allocator, runner: *ComplianceRunner, writer: anytype) !void {
     // Test LT (less than)
-    var lt_true = try runSimpleTest(allocator, runner, "lt_3_5", &[_]u8{
+    const lt_true = try runSimpleTest(allocator, runner, "lt_3_5", &[_]u8{
         0x60, 0x05, // PUSH1 5
         0x60, 0x03, // PUSH1 3
         0x10, // LT
     }, 1);
     try printTestResult(writer, lt_true);
 
-    var lt_false = try runSimpleTest(allocator, runner, "lt_5_3", &[_]u8{
+    const lt_false = try runSimpleTest(allocator, runner, "lt_5_3", &[_]u8{
         0x60, 0x03, // PUSH1 3
         0x60, 0x05, // PUSH1 5
         0x10, // LT
@@ -256,7 +260,7 @@ fn runComparisonTests(allocator: std.mem.Allocator, runner: *ComplianceRunner, w
     try printTestResult(writer, lt_false);
 
     // Test GT (greater than)
-    var gt_result = try runSimpleTest(allocator, runner, "gt_5_3", &[_]u8{
+    const gt_result = try runSimpleTest(allocator, runner, "gt_5_3", &[_]u8{
         0x60, 0x03, // PUSH1 3
         0x60, 0x05, // PUSH1 5
         0x11, // GT
@@ -264,7 +268,7 @@ fn runComparisonTests(allocator: std.mem.Allocator, runner: *ComplianceRunner, w
     try printTestResult(writer, gt_result);
 
     // Test EQ (equal)
-    var eq_result = try runSimpleTest(allocator, runner, "eq_5_5", &[_]u8{
+    const eq_result = try runSimpleTest(allocator, runner, "eq_5_5", &[_]u8{
         0x60, 0x05, // PUSH1 5
         0x60, 0x05, // PUSH1 5
         0x14, // EQ
@@ -272,20 +276,20 @@ fn runComparisonTests(allocator: std.mem.Allocator, runner: *ComplianceRunner, w
     try printTestResult(writer, eq_result);
 
     // Test ISZERO
-    var iszero_true = try runSimpleTest(allocator, runner, "iszero_0", &[_]u8{
+    const iszero_true = try runSimpleTest(allocator, runner, "iszero_0", &[_]u8{
         0x60, 0x00, // PUSH1 0
         0x15, // ISZERO
     }, 1);
     try printTestResult(writer, iszero_true);
 
-    var iszero_false = try runSimpleTest(allocator, runner, "iszero_5", &[_]u8{
+    const iszero_false = try runSimpleTest(allocator, runner, "iszero_5", &[_]u8{
         0x60, 0x05, // PUSH1 5
         0x15, // ISZERO
     }, 0);
     try printTestResult(writer, iszero_false);
 
     // Test AND
-    var and_result = try runSimpleTest(allocator, runner, "and_0x0f_0xff", &[_]u8{
+    const and_result = try runSimpleTest(allocator, runner, "and_0x0f_0xff", &[_]u8{
         0x60, 0xff, // PUSH1 0xff
         0x60, 0x0f, // PUSH1 0x0f
         0x16, // AND
@@ -293,7 +297,7 @@ fn runComparisonTests(allocator: std.mem.Allocator, runner: *ComplianceRunner, w
     try printTestResult(writer, and_result);
 
     // Test OR
-    var or_result = try runSimpleTest(allocator, runner, "or_0x0f_0xf0", &[_]u8{
+    const or_result = try runSimpleTest(allocator, runner, "or_0x0f_0xf0", &[_]u8{
         0x60, 0xf0, // PUSH1 0xf0
         0x60, 0x0f, // PUSH1 0x0f
         0x17, // OR
@@ -301,7 +305,7 @@ fn runComparisonTests(allocator: std.mem.Allocator, runner: *ComplianceRunner, w
     try printTestResult(writer, or_result);
 
     // Test XOR
-    var xor_result = try runSimpleTest(allocator, runner, "xor_0xff_0x0f", &[_]u8{
+    const xor_result = try runSimpleTest(allocator, runner, "xor_0xff_0x0f", &[_]u8{
         0x60, 0x0f, // PUSH1 0x0f
         0x60, 0xff, // PUSH1 0xff
         0x18, // XOR
@@ -309,7 +313,7 @@ fn runComparisonTests(allocator: std.mem.Allocator, runner: *ComplianceRunner, w
     try printTestResult(writer, xor_result);
 
     // Test NOT
-    var not_result = try runSimpleTest(allocator, runner, "not_0", &[_]u8{
+    const not_result = try runSimpleTest(allocator, runner, "not_0", &[_]u8{
         0x60, 0x00, // PUSH1 0
         0x19, // NOT
     }, 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff);
@@ -318,18 +322,18 @@ fn runComparisonTests(allocator: std.mem.Allocator, runner: *ComplianceRunner, w
 
 fn runEnvironmentalTests(allocator: std.mem.Allocator, runner: *ComplianceRunner, writer: anytype) !void {
     // Test GAS
-    var gas_result = try runSimpleTestNoCheck(allocator, runner, "gas_opcode", &[_]u8{
+    const gas_result = try runSimpleTestNoCheck(allocator, runner, "gas_opcode", &[_]u8{
         0x5a, // GAS
     });
     try printTestResult(writer, gas_result);
 
     // Test PC
-    var pc_result = try runSimpleTest(allocator, runner, "pc_at_0", &[_]u8{
+    const pc_result = try runSimpleTest(allocator, runner, "pc_at_0", &[_]u8{
         0x58, // PC
     }, 0);
     try printTestResult(writer, pc_result);
 
-    var pc_result2 = try runSimpleTest(allocator, runner, "pc_at_3", &[_]u8{
+    const pc_result2 = try runSimpleTest(allocator, runner, "pc_at_3", &[_]u8{
         0x60, 0x00, // PUSH1 0
         0x50, // POP
         0x58, // PC
@@ -339,7 +343,7 @@ fn runEnvironmentalTests(allocator: std.mem.Allocator, runner: *ComplianceRunner
 
 fn runFlowControlTests(allocator: std.mem.Allocator, runner: *ComplianceRunner, writer: anytype) !void {
     // Test JUMP
-    var jump_result = try runSimpleTest(allocator, runner, "jump_forward", &[_]u8{
+    const jump_result = try runSimpleTest(allocator, runner, "jump_forward", &[_]u8{
         0x60, 0x04, // PUSH1 4 (jump destination)
         0x56, // JUMP
         0x00, // STOP (skipped)
@@ -349,7 +353,7 @@ fn runFlowControlTests(allocator: std.mem.Allocator, runner: *ComplianceRunner, 
     try printTestResult(writer, jump_result);
 
     // Test JUMPI (conditional jump - true)
-    var jumpi_true = try runSimpleTest(allocator, runner, "jumpi_true", &[_]u8{
+    const jumpi_true = try runSimpleTest(allocator, runner, "jumpi_true", &[_]u8{
         0x60, 0x01, // PUSH1 1 (condition = true)
         0x60, 0x06, // PUSH1 6 (jump destination)
         0x57, // JUMPI
@@ -360,7 +364,7 @@ fn runFlowControlTests(allocator: std.mem.Allocator, runner: *ComplianceRunner, 
     try printTestResult(writer, jumpi_true);
 
     // Test JUMPI (conditional jump - false)
-    var jumpi_false = try runSimpleTest(allocator, runner, "jumpi_false", &[_]u8{
+    const jumpi_false = try runSimpleTest(allocator, runner, "jumpi_false", &[_]u8{
         0x60, 0x00, // PUSH1 0 (condition = false)
         0x60, 0x08, // PUSH1 8 (jump destination)
         0x57, // JUMPI
@@ -382,7 +386,7 @@ fn runSimpleTest(allocator: std.mem.Allocator, runner: *ComplianceRunner, name: 
 
     // Set up a basic account
     const test_address = [_]u8{0xaa} ** 20;
-    var account = Account{
+    const account = Account{
         .balance = BigInt.init(1000000),
         .nonce = 0,
         .code = &[_]u8{},
@@ -455,7 +459,7 @@ fn runSimpleTestNoCheck(allocator: std.mem.Allocator, runner: *ComplianceRunner,
     defer evm.deinit();
 
     const test_address = [_]u8{0xaa} ** 20;
-    var account = Account{
+    const account = Account{
         .balance = BigInt.init(1000000),
         .nonce = 0,
         .code = &[_]u8{},

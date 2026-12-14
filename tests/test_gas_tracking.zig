@@ -118,9 +118,10 @@ test "gas tracking: expensive operations" {
     var evm = try EVM.init(testing.allocator);
     defer evm.deinit();
 
-    evm.setGasLimit(1000);
+    evm.setGasLimit(10000);
 
-    // Execute BALANCE opcode (costs 100 gas)
+    // BALANCE on a cold account costs 2600 gas (EIP-2929); the same account
+    // is warm afterwards, so a second BALANCE costs 100.
     var address = BigInt.init(0);
     address.data[0] = 0x1234567890abcdef;
     try evm.stack.push(evm.allocator, address);
@@ -130,8 +131,15 @@ test "gas tracking: expensive operations" {
 
     try evm.execute();
 
-    try testing.expect(evm.gas_used == 100);
-    try testing.expect(evm.gas == 900);
+    try testing.expectEqual(@as(u64, EVM.COLD_ACCOUNT_ACCESS_COST), evm.gas_used);
+    try testing.expectEqual(@as(u64, 10000 - EVM.COLD_ACCOUNT_ACCESS_COST), evm.gas);
+
+    _ = evm.stack.pop();
+    try evm.stack.push(evm.allocator, address);
+    evm.pc = 0;
+    try evm.execute();
+
+    try testing.expectEqual(@as(u64, EVM.COLD_ACCOUNT_ACCESS_COST + EVM.WARM_STORAGE_READ_COST), evm.gas_used);
 }
 
 test "gas tracking: different gas costs for different opcodes" {

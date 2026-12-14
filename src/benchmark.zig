@@ -258,7 +258,7 @@ fn runStorageBenchmark(allocator: Allocator, name: []const u8, code: []const u8,
 
         // Set up account with storage
         const test_address = [_]u8{0xaa} ** 20;
-        var account = Account{
+        const account = Account{
             .balance = BigInt.init(1000000),
             .nonce = 0,
             .code = &[_]u8{},
@@ -341,7 +341,7 @@ fn benchmarkSimpleTransfer(allocator: Allocator) !void {
         const sender = [_]u8{0xaa} ** 20;
         const recipient = [_]u8{0xbb} ** 20;
 
-        var sender_account = Account{
+        const sender_account = Account{
             .balance = BigInt.init(1000000000),
             .nonce = 0,
             .code = &[_]u8{},
@@ -399,10 +399,10 @@ fn benchmarkContractCall(allocator: Allocator) !void {
         defer evm.deinit();
 
         const contract = [_]u8{0xcc} ** 20;
-        var contract_account = Account{
+        const contract_account = Account{
             .balance = BigInt.zero(),
             .nonce = 0,
-            .code = &contract_code,
+            .code = try allocator.dupe(u8, &contract_code), // EVM.deinit frees account code
             .storage = std.AutoHashMap(BigInt, BigInt).init(allocator),
         };
         try evm.accounts.put(contract, contract_account);

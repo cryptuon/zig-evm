@@ -36,3 +36,10 @@ Thumbs.db
 website/node_modules/
 website/dist/
 website/.astro/
+
+# Binding build output
+bindings/python/*.egg-info/
+__pycache__/
+bindings/rust/target/
+bindings/rust/Cargo.lock
+bindings/js/node_modules/

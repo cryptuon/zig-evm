@@ -136,7 +136,7 @@ pub fn build(b: *std.Build) void {
     const compliance_exe = b.addExecutable(.{
         .name = "compliance-tests",
         .root_module = b.createModule(.{
-            .root_source_file = b.path("tests/run_compliance.zig"),
+            .root_source_file = b.path("compliance_main.zig"),
             .target = target,
             .optimize = optimize,
         }),
@@ -203,12 +203,15 @@ pub fn build(b: *std.Build) void {
     b.installArtifact(static_lib);
 
     // Install the header file
-    b.installFile("include/zigevm.h", "include/zigevm.h");
+    const install_header = b.addInstallFile(b.path("include/zigevm.h"), "include/zigevm.h");
+    b.getInstallStep().dependOn(&install_header.step);
 
-    // Add lib step
-    const lib_step = b.step("lib", "Build shared and static libraries");
-    lib_step.dependOn(&lib.step);
-    lib_step.dependOn(&static_lib.step);
+    // Add lib step: build and install both libraries and the header into
+    // zig-out/ so the bindings (and CI artifact upload) can find them.
+    const lib_step = b.step("lib", "Build and install shared and static libraries plus zigevm.h");
+    lib_step.dependOn(&b.addInstallArtifact(lib, .{}).step);
+    lib_step.dependOn(&b.addInstallArtifact(static_lib, .{}).step);
+    lib_step.dependOn(&install_header.step);
 
     // Tests
     const tests = b.addTest(.{
@@ -224,8 +227,6 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_tests.step);
 
     // Serializable parallel-execution engine tests (Block-STM foundations).
-    // Kept separate from `test` because the legacy compliance suite has not
-    // yet been migrated to the Zig 0.15.x stdlib API.
     const engine_tests = b.addTest(.{
         .root_module = b.createModule(.{
             .root_source_file = b.path("test_engine.zig"),
@@ -239,8 +240,8 @@ pub fn build(b: *std.Build) void {
 
     // Integration test: real EVM bytecode populates the dynamic read/write set.
     // Rooted at the EVM (via main.zig), so it transitively compiles the whole
-    // interpreter; filtered to the access-recording tests so the pre-existing
-    // failing crypto tests (broken keccak256) are not executed here.
+    // interpreter; filtered to the access-recording, EIP-2929, replay and
+    // state-test cases. The full suite runs under `zig build test`.
     const recording_tests = b.addTest(.{
         .root_module = b.createModule(.{
             .root_source_file = b.path("test_recording.zig"),

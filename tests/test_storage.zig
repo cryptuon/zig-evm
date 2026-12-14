@@ -11,7 +11,7 @@ test "SSTORE and SLOAD basic" {
     defer evm.deinit();
 
     // Create an account for the current address
-    var account = Account{
+    const account = Account{
         .balance = BigInt.init(1000000),
         .nonce = 0,
         .code = &[_]u8{},
@@ -45,7 +45,7 @@ test "SLOAD non-existent key returns zero" {
     defer evm.deinit();
 
     // Create an account for the current address (no storage)
-    var account = Account{
+    const account = Account{
         .balance = BigInt.init(1000000),
         .nonce = 0,
         .code = &[_]u8{},
@@ -141,7 +141,7 @@ test "SSTORE with large key and value" {
     var evm = try EVM.init(allocator);
     defer evm.deinit();
 
-    var account = Account{
+    const account = Account{
         .balance = BigInt.init(1000000),
         .nonce = 0,
         .code = &[_]u8{},
@@ -153,7 +153,7 @@ test "SSTORE with large key and value" {
 
     // Use PUSH32 for large values
     // Key: 0x123...  Value: 0xABC...
-    var code_buffer: [100]u8 = undefined;
+    var code_buffer: [128]u8 = undefined; // 3x PUSH32 (33 bytes) + SSTORE + SLOAD = 101 bytes
     var idx: usize = 0;
 
     // PUSH32 large_value

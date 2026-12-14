@@ -652,8 +652,23 @@ pub const BigInt = struct {
         return self.data[0];
     }
 
-    /// Convert to u256 representation as a single integer (for small values)
+    /// Convert to u128 (truncates if larger)
     pub fn toU128(self: BigInt) u128 {
         return @as(u128, self.data[1]) << 64 | @as(u128, self.data[0]);
     }
+
+    /// Convert to a native u256 (lossless)
+    pub fn toU256(self: BigInt) u256 {
+        return @as(u256, self.data[3]) << 192 |
+            @as(u256, self.data[2]) << 128 |
+            @as(u256, self.data[1]) << 64 |
+            @as(u256, self.data[0]);
+    }
 };
+
+test "toU256 round-trips through big-endian bytes" {
+    var bytes: [32]u8 = undefined;
+    for (&bytes, 0..) |*b, i| b.* = @intCast(i + 1);
+    const v = BigInt.fromBytes(bytes);
+    try @import("std").testing.expectEqual(@as(u256, 0x0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20), v.toU256());
+}

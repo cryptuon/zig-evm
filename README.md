@@ -12,6 +12,8 @@ and `MCOPY`, and has not been audited. There is no wall-clock benchmark of
 parallel against sequential execution yet, so this README makes no speedup
 claim; see [Performance](#performance).
 
+**Token:** none. This project has no token, and none is planned.
+
 [![CI](https://github.com/cryptuon/zig-evm/actions/workflows/ci.yml/badge.svg)](https://github.com/cryptuon/zig-evm/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 

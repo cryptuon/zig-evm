@@ -589,8 +589,11 @@ pub fn main() !void {
     const allocator = gpa.allocator();
 
     // Get port from environment or default to 3000
-    const port_str = std.posix.getenv("PORT") orelse "3000";
-    const port = std.fmt.parseInt(u16, port_str, 10) catch 3000;
+    // std.process.getEnvVarOwned works on Windows too (std.posix.getenv
+    // does not compile there).
+    const port_env = std.process.getEnvVarOwned(allocator, "PORT") catch null;
+    defer if (port_env) |p| allocator.free(p);
+    const port = if (port_env) |p| std.fmt.parseInt(u16, p, 10) catch 3000 else 3000;
 
     const address = std.net.Address.parseIp("0.0.0.0", port) catch {
         std.debug.print("Failed to parse address\n", .{});

@@ -2,6 +2,9 @@ const std = @import("std");
 
 pub const BigInt = @import("bigint.zig").BigInt;
 
+/// Maximum EVM stack depth.
+pub const MAX_DEPTH = 1024;
+
 // EVM Stack implementation
 pub const Stack = struct {
     items: std.ArrayListUnmanaged(BigInt),
@@ -22,7 +25,16 @@ pub const Stack = struct {
         if (self.items.items.len >= 1024) {
             return error.StackOverflow;
         }
-        try self.items.append(allocator, value);
+        // Reserve the full EVM stack (1024 words, 32 KiB) up front so the
+        // buffer never moves. DUPn/SWAPn pass a value read from the stack
+        // itself, and Zig may pass that argument by reference; a growing
+        // append would free the memory it points to before copying it
+        // (this crashed DUP4 on Windows). With an empty stack `value` cannot
+        // alias the buffer, so reserving on the first push is safe.
+        if (self.items.capacity < MAX_DEPTH) {
+            try self.items.ensureTotalCapacityPrecise(allocator, MAX_DEPTH);
+        }
+        self.items.appendAssumeCapacity(value);
     }
 
     pub fn pop(self: *Stack) ?BigInt {

@@ -412,7 +412,7 @@ pub const SpeculativeExecutor = struct {
             // Restore stack
             evm.stack.items.clearRetainingCapacity();
             for (checkpoint.stack_snapshot) |item| {
-                try evm.stack.items.append(evm.allocator, item);
+                try evm.stack.push(evm.allocator, item);
             }
 
             // Restore account states

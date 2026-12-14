@@ -81,3 +81,14 @@ test "Stack LIFO behavior" {
     if (stack.pop()) |val| try expect(val.data[0] == 2);
     if (stack.pop()) |val| try expect(val.data[0] == 1);
 }
+test "stack buffer never moves once used (DUP/SWAP may alias it)" {
+    const allocator = std.testing.allocator;
+    var stack = Stack.init(allocator);
+    defer stack.deinit(allocator);
+
+    try stack.push(allocator, BigInt.init(1));
+    const buffer = stack.items.items.ptr;
+    for (0..1023) |i| try stack.push(allocator, BigInt.init(i));
+    try std.testing.expectEqual(buffer, stack.items.items.ptr);
+    try std.testing.expectError(error.StackOverflow, stack.push(allocator, BigInt.init(0)));
+}

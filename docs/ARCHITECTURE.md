@@ -314,7 +314,7 @@ zig-evm/
 
 ## Performance Characteristics
 
-- **Single execution**: ~1M gas/second
-- **Parallel throughput**: 5-6x improvement with 8 threads
-- **Memory overhead**: ~100KB per EVM instance
-- **Startup time**: <1ms for instance creation
+These have not been benchmarked reproducibly; measure on your own hardware
+with `zig build bench-full -Doptimize=ReleaseFast`. No parallel speedup
+figure is published yet (the earlier "5-6x" was an estimate and was
+withdrawn).

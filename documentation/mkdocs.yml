@@ -1,5 +1,5 @@
 site_name: Zig EVM Documentation
-site_description: High-performance, embeddable Ethereum Virtual Machine implementation in Zig
+site_description: Embeddable EVM in Zig exploring Block-STM parallel transaction execution, with a C ABI and Python/Rust bindings.
 site_url: https://docs.cryptuon.com/zig-evm/
 site_author: Cryptuon Research
 repo_url: https://github.com/cryptuon/zig-evm

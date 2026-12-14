@@ -4,7 +4,7 @@ This guide covers how to install Zig EVM and its language bindings.
 
 ## Prerequisites
 
-- **Zig 0.13.0 or later** - [Download Zig](https://ziglang.org/download/)
+- **Zig 0.15.2** (0.16 and later are not supported yet) - [Download Zig](https://ziglang.org/download/)
 
 For language bindings:
 

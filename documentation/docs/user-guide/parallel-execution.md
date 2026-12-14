@@ -17,11 +17,11 @@ Zig EVM supports parallel execution of independent transactions, providing signi
 
 ### Performance
 
-| Transactions | Sequential | Parallel (8 threads) | Speedup |
-|-------------|------------|---------------------|---------|
-| 100 | 96.8ms | 18.9ms | 5.1x |
-| 500 | 485ms | 82ms | 5.9x |
-| 1000 | 970ms | 162ms | 6.0x |
+No wall-clock parallel speedup has been measured yet. The table that used
+to appear here (5.1x / 5.9x / 6.0x) came from hard-coded estimates, not a
+benchmark, and was withdrawn. `zig build parallel-report` and
+`zig build trace-report -- <trace.json>` report the speedup *bound*
+(transactions / critical path) for a block's conflict structure.
 
 ## Architecture
 
@@ -193,9 +193,8 @@ baseline for benchmarking or for deterministic debugging.
 
 ## Performance Tuning
 
-The only published numbers from the project README are the speedups in
-the table at the top of this page (5.1x / 5.9x / 6.0x at 100 / 500 /
-1000 independent transactions on 8 threads). Use the bundled benchmarks
+There is no published speedup figure (see the note at the top of this
+page). Use the bundled benchmarks
 (`zig build benchmark`, `zig build parallel-opt`, `zig build bench-full`)
 to measure your own workload before tuning, and see
 [Performance Tuning](../advanced/performance.md).

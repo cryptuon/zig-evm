@@ -319,9 +319,9 @@ zig-evm/
 
 ## Performance Characteristics
 
-The README reports a **5-6x parallel throughput improvement** at 8 threads
-for the workloads measured (100, 500, and 1000 independent transactions).
-Per-instance memory and single-execution throughput depend heavily on
+No parallel speedup figure is published yet; the "5-6x" quoted in older
+versions came from hard-coded estimates and was withdrawn. Per-instance
+memory and single-execution throughput depend heavily on
 your build mode and workload; measure with the bundled `zig build bench`
 / `zig build benchmark` targets on your own hardware rather than relying
 on a single figure. See [Performance Tuning](../advanced/performance.md).

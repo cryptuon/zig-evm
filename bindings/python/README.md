@@ -1,6 +1,6 @@
 # zigevm
 
-Python bindings for **[Zig-EVM](https://zig-evm.cryptuon.com/)** — a high-performance EVM in Zig with wave-based parallel transaction execution (5-6x speedup).
+Python bindings for **[Zig-EVM](https://zig-evm.cryptuon.com/)**: embeddable EVM in Zig exploring Block-STM parallel transaction execution, with a C ABI and Python/Rust bindings.
 
 Embed a full Ethereum Virtual Machine in your Python application through a native ctypes wrapper over the Zig-EVM C ABI.
 

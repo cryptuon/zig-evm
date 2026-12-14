@@ -436,13 +436,13 @@ test "optimized dependency analysis performance" {
 
 ## Conclusion
 
-Our optimized parallel execution implementation delivers significant performance improvements while maintaining correctness and safety. Key achievements:
-
-✅ **5-6x throughput improvement** for typical workloads
-✅ **1000x faster dependency analysis** for large batches
-✅ **30-60% memory usage reduction** through pooling
-✅ **Production-ready reliability** with comprehensive testing
-✅ **Flexible configuration** for various deployment scenarios
+> **Status (December 2026):** this document describes the design of the
+> experimental wave scheduler in `src/parallel_optimized.zig`. Its demo
+> executes each transaction in a fresh, empty EVM, so it measures scheduling
+> overhead rather than real execution, and no parallel speedup has been
+> measured. The figures that used to appear here (5-6x throughput, 1000x
+> faster analysis, 30-60% memory reduction, "production-ready") were
+> estimates and have been removed. See the README and `ROADMAP.md`.
 
 The implementation provides a solid foundation for high-performance blockchain systems while maintaining the flexibility to adapt to future requirements and research advances.
 

@@ -1,12 +1,16 @@
 # Zig EVM
 
-A high-performance, embeddable Ethereum Virtual Machine written in Zig. It runs
-independent transactions in parallel — a **measured 5-6x throughput gain over
-sequential execution** — and exposes a stable C ABI so Python, Rust,
-JavaScript, and C can embed the execution core directly. It's an execution
-engine, not a chain: link it into your L2 sequencer, rollup prover, agent
-runtime, simulator, or indexer and get parallel EVM execution without adopting
-a new network, consensus layer, or token.
+An embeddable Ethereum Virtual Machine written in Zig, with experimental
+parallel transaction execution and a C ABI so Python, Rust and C can embed the
+interpreter directly. It is an execution engine, not a chain: the goal is a
+library you can link into an L2 sequencer, rollup prover, simulator or indexer.
+
+**Status: research prototype.** The interpreter passes its own unit tests and a
+small set of built-in vectors, but it does not yet run the official Ethereum
+test suites, lacks Shanghai/Cancun opcodes such as `PUSH0`, `TLOAD`/`TSTORE`
+and `MCOPY`, and has not been audited. There is no wall-clock benchmark of
+parallel against sequential execution yet, so this README makes no speedup
+claim; see [Performance](#performance).
 
 [![CI](https://github.com/cryptuon/zig-evm/actions/workflows/ci.yml/badge.svg)](https://github.com/cryptuon/zig-evm/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
@@ -15,44 +19,44 @@ a new network, consensus layer, or token.
 
 ## Why this matters in 2026
 
-Single-threaded EVM execution has become the bottleneck. The 2026 workloads
-pushing hardest on it are new: **agentic payments** and machine-initiated,
-high-frequency transactions; **on-chain and verifiable AI** that settles
-results to the EVM; and **RWA settlement** that needs deterministic, auditable
-execution. The **parallel-EVM** wave (Monad, MegaETH, Sei, Reth's execution
-extensions) is the industry's answer — but it almost always ships as a whole
-new chain or client.
+Parallel EVM execution moved from research to production over the last year.
+[Monad](https://monad.xyz/) (mainnet since November 2025) and
+[MegaETH](https://thedefiant.io/newsletter/defi-daily/megaeth-launches-mainnet)
+(mainnet since February 2026) ship it as whole new chains. On Ethereum itself,
+[EIP-7928 Block-Level Access Lists](https://eips.ethereum.org/EIPS/eip-7928)
+(in Last Call, part of the [Glamsterdam](https://ethereum.org/roadmap/glamsterdam/)
+upgrade, no mainnet date yet) makes every block declare the accounts and slots
+it touches, which is exactly the input a parallel scheduler needs.
 
-Zig EVM takes the opposite approach: **the parallel execution core is a small,
-embeddable library.** Wave-based parallelism groups independent transactions
-and runs them concurrently, delivering the 5-6x throughput headroom that
-agent-driven, high-frequency workloads need — without asking you to migrate to
-a new network. If your transaction mix is largely independent (many distinct
-senders/receivers, little shared-state contention), you get most of that gain;
-if it's contention-heavy, you get less. See [Limitations](#limitations) and
-[`docs/PARALLEL.md`](docs/PARALLEL.md) for the honest version.
+Zig EVM explores the opposite approach: **the parallel execution core as a
+small, embeddable library** rather than a new network. How much parallelism a
+block offers depends on how much state its transactions share; the
+`parallel-report` and `trace-report` tools measure that conflict structure
+(the critical path of the dependency graph) for synthetic blocks and for real
+block access traces. See [Limitations](#limitations) and
+[`docs/PARALLEL.md`](docs/PARALLEL.md).
 
 ### How it compares
 
-Qualitative positioning — Zig EVM is an *embeddable engine*, the others are
+Qualitative positioning: Zig EVM is an *embeddable engine*, the others are
 mostly *chains or full clients*. Cross-project performance numbers vary by
 hardware and workload; treat this table as directional, not a benchmark.
 
 | Project | What it is | Parallel execution | Embeddable as a library | Notes |
 |---------|-----------|--------------------|--------------------------|-------|
-| **Zig EVM** | Embeddable EVM engine (Zig) | Wave-based, 5-6x measured on independent tx | **Yes** — stable C ABI + Python/Rust/JS bindings | Not a chain; you bring the network |
+| **Zig EVM** | Embeddable EVM engine (Zig), prototype | Block-STM engine (single-threaded reference) plus experimental wave schedulers; no wall-clock benchmark yet | Yes, C ABI + Python/Rust bindings (JS experimental) | Not a chain; you bring the network |
 | **Monad** | Full L1 chain / client | Optimistic parallel execution | No — you run/join the chain | High-throughput chain, not a drop-in engine |
-| **reth** (revm) | Full Ethereum execution client | Sequential by default; parallel via extensions | Partially — `revm` is embeddable in Rust | Mature, widely used reference EVM |
+| **reth** (revm) | Full Ethereum execution client | Varies by version; see the reth docs | Partially — `revm` is embeddable in Rust | Mature, widely used; reth 2.0 shipped April 2026 |
 | **geth** | Full Ethereum execution client | Sequential | No — client, not a library | The de-facto reference implementation |
 | **Solana SVM** | Non-EVM runtime (Sealevel) | Parallel via declared access lists | Partially (via Agave/sig) | Not EVM-compatible; different programming model |
 
-If you want an EVM you can *link into your own system* and run in parallel, Zig
-EVM occupies a spot the chains and full clients don't.
+Zig EVM aims at the gap between these: an EVM you can link into your own
+system and, once the multi-threaded scheduler lands, run in parallel.
 
 ## Features
 
-### Complete EVM Implementation
-- **96+ opcodes implemented** - Full instruction set including:
+### EVM interpreter (in progress)
+- **About 140 opcodes implemented**, including:
   - Arithmetic, comparison, bitwise, and shift operations
   - Stack operations (PUSH1-32, DUP1-16, SWAP1-16)
   - Memory and storage operations (MLOAD, MSTORE, SLOAD, SSTORE)
@@ -60,25 +64,25 @@ EVM occupies a spot the chains and full clients don't.
   - Logging (LOG0-LOG4)
   - Cryptographic operations (SHA3/Keccak-256)
 - **256-bit arithmetic** - Full BigInt support with modular operations
-- **Gas metering** - Ethereum-compliant gas costs for all operations
+- **Gas metering** - static costs, EIP-2929 warm/cold access, EIP-3529 refunds
 - **Call stack** - Nested execution with CALL, DELEGATECALL, STATICCALL
+- **Not yet implemented:** `PUSH0` (Shanghai), `TLOAD`/`TSTORE`/`MCOPY`/`BLOBHASH`/`BLOBBASEFEE` (Cancun), `SELFDESTRUCT`. Bytecode compiled by a recent `solc` uses `PUSH0` and fails with `UnknownOpcode`.
 
-### Parallel Execution
-- **Wave-based parallelism** - measured 5-6x throughput gain over sequential execution on independent-transaction workloads
-- **O(n) dependency analysis** - Hash-based conflict detection (address, nonce, and storage-slot conflicts)
-- **Work-stealing thread pool** - Efficient load balancing
-- **Speculative execution** - Optimistic parallelism with rollback
+### Parallel execution (experimental)
+- **Block-STM engine** (`src/block_stm.zig`, `src/mvcc.zig`, `src/evm_block.zig`) - multi-version store, read/write-set validation and re-execution, run against real EVM bytecode. It is a single-threaded, deterministic reference: it proves the committed state matches sequential execution and measures the block's conflict structure, but does not yet run on multiple threads.
+- **Wave schedulers** (`src/parallel.zig`, `src/parallel_optimized.zig`, `src/batch_executor.zig`) - dependency analysis plus thread pools. The two scheduler demos execute each transaction in a fresh, empty EVM, so they exercise scheduling, not real state; `batch_executor.zig` (used by the FFI) shares account state across waves.
+- **Conflict-structure reports** - `zig build parallel-report` and `zig build trace-report -- <file>` compute the achievable speedup bound (transactions / critical path) at account, slot and dynamic read-after-write granularity.
 
-> The speedup depends on the transaction conflict rate. Independent transfers
-> across many senders parallelize well; workloads dominated by shared state
-> (e.g. many trades against one AMM pair, or long single-sender nonce chains)
-> see far less. See [Limitations](#limitations).
+> How much a block can be parallelised depends on its conflict rate.
+> Independent transfers across many senders have short critical paths;
+> blocks dominated by shared state (one AMM pair, long single-sender nonce
+> chains) do not. See [Limitations](#limitations).
 
 ### Embeddable via FFI
 - **C ABI** - Use from any language with FFI support
-- **Python bindings** - Native ctypes wrapper
-- **Rust bindings** - Safe Rust API
-- **JavaScript bindings** - Node.js N-API addon
+- **Python bindings** - ctypes wrapper
+- **Rust bindings** - Safe Rust API (links the static library; see `bindings/rust/build.rs`)
+- **JavaScript bindings** - experimental `ffi-napi` wrapper, untested in CI
 
 ## Quick Start
 
@@ -86,10 +90,10 @@ EVM occupies a spot the chains and full clients don't.
 # Build and run
 zig build run
 
-# Run tests
+# Run tests (CI also runs engine-test and recording-test)
 zig build test
 
-# Run Ethereum compliance tests
+# Run the 27 built-in compliance vectors (not the official ethereum/tests suite)
 zig build compliance
 
 # Build shared library for FFI
@@ -176,18 +180,21 @@ evm.destroy();
 
 ## Performance
 
-The headline result is a **5-6x throughput gain over sequential execution** on
-batches of largely independent transactions (8 threads). The table below is a
-representative run; absolute numbers are illustrative and depend on hardware,
-build mode, and — critically — the transaction conflict rate. Reproduce them
-with `zig build benchmark -Doptimize=ReleaseFast` and see
-[`docs/BENCHMARK.md`](docs/BENCHMARK.md) for methodology.
+There is no reproducible wall-clock benchmark of parallel against sequential
+EVM execution in this repository yet, so we do not publish a speedup figure.
+Earlier versions of this README quoted "5-6x"; that number came from
+hard-coded estimates in the demo programs, not from a measurement, and has
+been withdrawn. Adding a real benchmark is tracked in the issue tracker.
 
-| Transactions | Sequential | Parallel (8 threads) | Speedup |
-|-------------|------------|---------------------|---------|
-| 100         | 96.8ms     | 18.9ms              | 5.1x    |
-| 500         | 485ms      | 82ms                | 5.9x    |
-| 1000        | 970ms      | 162ms               | 6.0x    |
+What you can measure today:
+
+- `zig build parallel-report` prints the speedup *bound* (transactions /
+  critical path of the conflict graph) for a synthetic block at several
+  contention levels.
+- `zig build trace-report -- <trace.json>` does the same for a real block
+  access trace (see `testdata/sample_trace.json`).
+- `zig build bench-full -Doptimize=ReleaseFast` times individual opcodes and
+  dependency analysis on your machine.
 
 ## Project Structure
 
@@ -202,13 +209,15 @@ zig-evm/
 │   ├── ffi.zig               # C ABI exports
 │   ├── batch_executor.zig    # Parallel batch execution
 │   ├── parallel_optimized.zig # Optimized parallel scheduler
-│   └── opcodes/              # 96+ opcode implementations
+│   ├── block_stm.zig         # Block-STM reference executor
+│   ├── mvcc.zig              # Multi-version store
+│   └── opcodes/              # one file per opcode
 ├── include/
 │   └── zigevm.h              # C header file
 ├── bindings/
 │   ├── python/               # Python ctypes bindings
 │   ├── rust/                 # Rust FFI bindings
-│   └── js/                   # Node.js N-API bindings
+│   └── js/                   # Node.js ffi-napi bindings (experimental)
 ├── tests/
 │   ├── test_*.zig            # Unit tests
 │   ├── eth_compliance.zig    # Ethereum test infrastructure
@@ -222,11 +231,14 @@ zig-evm/
 |---------|-------------|
 | `zig build run` | Build and run CLI demo |
 | `zig build test` | Run unit tests |
-| `zig build compliance` | Run Ethereum compliance tests |
+| `zig build engine-test` | Run Block-STM engine tests |
+| `zig build recording-test` | Run access-recording and replay tests |
+| `zig build compliance` | Run the built-in compliance vectors |
+| `zig build parallel-report` | Conflict-structure report for a synthetic block |
 | `zig build lib` | Build shared/static libraries |
 | `zig build parallel-opt` | Run parallel execution demo |
 | `zig build bench-full` | Run comprehensive benchmark suite |
-| `zig build benchmark` | Run parallel optimization benchmarks |
+| `zig build benchmark` | Dependency-analysis, memory-pool and thread-pool micro-benchmarks |
 | `zig build bench` | Run simple benchmarks |
 
 ## Documentation
@@ -246,27 +258,31 @@ zig-evm/
 
 ## Requirements
 
-- Zig 0.13.0 or later
+- Zig 0.15.2 (0.16 and later are not supported yet)
 - For bindings:
   - Python 3.8+ (Python bindings)
   - Rust 1.70+ (Rust bindings)
-  - Node.js 18+ (JavaScript bindings)
+  - Node.js with a working `ffi-napi` build (JavaScript bindings, experimental)
 
 ## Limitations
 
 Zig EVM is an execution engine under active development. Being honest about
 what it is and isn't:
 
-- **Parallel speedup is workload-dependent.** The 5-6x figure holds for
-  batches of independent transactions. High shared-state contention (hot
-  contracts, single-sender nonce chains) reduces achievable parallelism toward
-  1-2x. Measure on your own workload.
+- **No measured parallel speedup yet.** The Block-STM engine is a
+  single-threaded reference and the wave-scheduler demos do not execute
+  against shared state. Any speedup depends on the block's conflict
+  structure; use `parallel-report` / `trace-report` to see the bound for your
+  workload.
+- **Fork coverage.** Shanghai and Cancun opcodes (`PUSH0`, `TLOAD`/`TSTORE`,
+  `MCOPY`, blob opcodes) and `SELFDESTRUCT` are not implemented.
 - **Batch-level constraints.** Cross-transaction `CALL`s within the same batch,
   `CREATE`/`CREATE2` address dependencies, and block-level operations have
   restrictions — see the [Limitations section of `docs/PARALLEL.md`](docs/PARALLEL.md#limitations).
-- **Conformance is in progress.** Broadening Ethereum execution-spec /
-  consensus-test coverage, differential fuzzing against a reference EVM, and an
-  independent security audit are tracked roadmap items, not yet complete.
+- **Conformance is in progress.** The official Ethereum execution-spec and
+  state tests are not run yet; `zig build compliance` runs 27 hand-written
+  vectors. Differential fuzzing against a reference EVM and an independent
+  security audit are tracked roadmap items, not yet complete.
 - **Not a chain.** There's no consensus, networking, or mempool here by design.
   You embed the engine and bring your own network.
 

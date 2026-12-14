@@ -223,7 +223,7 @@ fn execute(evm: *EVM) !void {
 │  │ Creation    │ │ Transaction │ │ on Conflict │          │
 │  └─────────────┘ └─────────────┘ └─────────────┘          │
 ├─────────────────────────────────────────────────────────────┤
-│  Output: Execution Results (5-6x faster)                   │
+│  Output: Execution Results                                 │
 └─────────────────────────────────────────────────────────────┘
 ```
 
@@ -960,7 +960,7 @@ std.debug.print("PC: {}, Opcode: 0x{X}, Gas: {}\n", .{ evm.pc, evm.code[evm.pc],
 - **Ethereum Yellow Paper**: Formal EVM specification
 - **Zig Language Reference**: Complete Zig documentation
 - **EVM Opcodes**: Interactive opcode reference
-- **This codebase**: Well-documented, production-ready implementation
+- **This codebase**: a readable, one-file-per-opcode prototype
 
 ---
 

@@ -2,12 +2,13 @@
 
 How to get the most out of Zig EVM's parallel batch executor.
 
-!!! note "Source of numbers"
-    The only published performance numbers for Zig EVM come from the
-    project README: 5.1x / 5.9x / 6.0x speedup for 100 / 500 / 1000
-    independent transactions at 8 threads. All other numbers depend on
-    your hardware, workload, and build mode — measure with the bundled
-    benchmark targets before tuning.
+!!! note "No published speedup"
+    Zig EVM does not publish a parallel speedup figure. The "5-6x" quoted
+    in older versions came from hard-coded estimates in the demo programs,
+    not a measurement, and was withdrawn in December 2026. Measure your own
+    workload with the bundled targets; `zig build parallel-report` and
+    `zig build trace-report` show the speedup bound set by a block's
+    conflict structure.
 
 ## Build Mode
 
@@ -55,8 +56,8 @@ or write-heavy access to the same storage slots.
 
 There is no universally optimal value — it depends on physical core
 count, hyper-threading behaviour, and your workload's parallelism
-ceiling. The README's 5–6x table was measured with `max_threads = 8`;
-start there and benchmark for your machine.
+ceiling. Start with the number of physical cores and benchmark on your
+machine.
 
 ## Measuring
 

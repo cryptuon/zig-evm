@@ -7,8 +7,8 @@ Complete list of EVM opcodes implemented in Zig EVM.
 | Metric | Value |
 |--------|-------|
 | **Total Implemented** | 141 opcodes |
-| **Coverage** | Full EVM instruction set |
-| **Status** | Production-ready |
+| **Coverage** | Up to London/Paris; Shanghai and Cancun opcodes (`PUSH0`, `TLOAD`, `TSTORE`, `MCOPY`, `BLOBHASH`, `BLOBBASEFEE`) and `SELFDESTRUCT` are missing |
+| **Status** | Prototype: unit-tested, not yet run against the official Ethereum test suites |
 
 ## Opcode Categories
 

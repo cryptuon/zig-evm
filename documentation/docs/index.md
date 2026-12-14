@@ -8,7 +8,7 @@ A high-performance, embeddable Ethereum Virtual Machine implementation in Zig, d
 
     ---
 
-    5-6x throughput improvement with parallel execution and O(n) dependency analysis.
+    Experimental parallel execution: a Block-STM reference engine plus conflict-structure reports.
 
 -   :package: **Embeddable**
 
@@ -41,7 +41,8 @@ A high-performance, embeddable Ethereum Virtual Machine implementation in Zig, d
 
 ### Parallel Execution
 
-- **Wave-based parallelism** - 5-6x throughput improvement
+- **Block-STM engine** - single-threaded reference that matches sequential execution
+- **Wave-based schedulers** - experimental; no measured speedup yet
 - **O(n) dependency analysis** - Hash-based conflict detection
 - **Work-stealing thread pool** - Efficient load balancing
 - **Speculative execution** - Optimistic parallelism with rollback
@@ -130,11 +131,10 @@ A high-performance, embeddable Ethereum Virtual Machine implementation in Zig, d
 
 ## Performance
 
-| Transactions | Sequential | Parallel (8 threads) | Speedup |
-|-------------|------------|---------------------|---------|
-| 100         | 96.8ms     | 18.9ms              | 5.1x    |
-| 500         | 485ms      | 82ms                | 5.9x    |
-| 1000        | 970ms      | 162ms               | 6.0x    |
+No wall-clock parallel speedup has been measured yet. The table that used to
+appear here came from hard-coded estimates and was withdrawn in December
+2026. `zig build parallel-report` and `zig build trace-report` show the
+speedup bound implied by a block's conflict structure.
 
 ## Getting Started
 

@@ -18,7 +18,7 @@ setup(
     version="0.1.0",
     author="Cryptuon Research",
     author_email="contact@cryptuon.com",
-    description="High-performance EVM implementation for L2/Rollup execution",
+    description="Embeddable EVM in Zig exploring Block-STM parallel transaction execution, with a C ABI and Python/Rust bindings.",
     long_description=long_description,
     long_description_content_type="text/markdown",
     url="https://zig-evm.cryptuon.com/",

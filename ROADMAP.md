@@ -21,27 +21,35 @@ to remove.
 
 Zig EVM's bet is narrow and specific: **the execution engine should be a small,
 embeddable, parallel-capable library** — not something you can only get by
-running a whole client. Wave-based parallel execution gives a measured
-**5-6x throughput gain over sequential execution** on independent-transaction
-workloads (see the README benchmark and `docs/BENCHMARK.md`); the stable C ABI
-lets Python, Rust, JavaScript, and C embed it directly.
+running a whole client. The Block-STM reference engine already proves
+serializability and measures how parallel a block can be; turning that into
+wall-clock speedup needs a multi-threaded scheduler and a reproducible
+benchmark, both still to come. The C ABI lets Python, Rust and C embed the
+interpreter directly.
 
 ## Milestones
 
-### Now (shipped)
-- Core EVM with the opcode set documented in the README and `docs/OPCODES.md`.
-- 256-bit arithmetic, gas metering, nested call frames (CALL/DELEGATECALL/STATICCALL).
-- Wave-based parallel batch executor with O(n) hash-based dependency analysis,
-  work-stealing thread pool, and optional speculative execution with rollback.
-- Stable C ABI and FFI bindings for Python, Rust, JavaScript, and C.
+### Now (in the repository)
+- EVM interpreter with about 140 opcodes, 256-bit arithmetic, EIP-2929 gas,
+  EIP-3529 refunds and nested call frames (CALL/DELEGATECALL/STATICCALL).
+  Shanghai/Cancun opcodes are missing.
+- Block-STM reference executor (multi-version store, validation,
+  re-execution) running real bytecode, single-threaded.
+- Conflict-structure reports over synthetic blocks and real access traces.
+- Experimental wave schedulers and an FFI batch executor.
+- C ABI with Python and Rust bindings; JavaScript bindings are experimental.
+
+Public tracking: https://github.com/orgs/cryptuon/projects/1
 
 ### Next (near-term)
 - Broaden Ethereum execution-spec / consensus-test conformance coverage and
   publish a pass/fail matrix per fork.
 - Differential fuzzing harness against a reference EVM (e.g. `revm`/`geth`) to
   catch divergence on adversarial bytecode.
-- Reproducible, machine-published benchmarks (fixed hardware profile, scripted
-  workloads, conflict-rate sweeps) so the 5-6x figure is independently checkable.
+- Shanghai/Cancun opcode coverage (`PUSH0` first) so current `solc` output runs.
+- Multi-threaded Block-STM scheduler, then a reproducible parallel-vs-sequential
+  benchmark (fixed hardware profile, scripted workloads, conflict-rate sweeps).
+  No speedup figure will be published before that benchmark exists.
 - Versioned FFI surface with a documented ABI stability policy.
 
 ### Later (direction)
@@ -76,9 +84,9 @@ running a network:
    boundary (memory safety across the ABI).
 4. **Stable, versioned FFI.** A semver'd C ABI with a written stability policy,
    so embedders can upgrade without silent breakage.
-5. **Reproducible benchmarks.** Scripted, fixed-hardware benchmarks — including
-   conflict-rate sweeps — so throughput claims (the 5-6x parallel gain) are
-   reproducible by third parties, not just asserted.
+5. **Reproducible benchmarks.** Scripted, fixed-hardware benchmarks, including
+   conflict-rate sweeps, so any throughput claim is reproducible by third
+   parties, not just asserted.
 6. **One reference integration.** Embed the library behind a minimal execution
    layer on a cheap devnet/L2 (not a mainnet launch) to prove the embedding
    story end-to-end.
@@ -90,10 +98,9 @@ project honest: the value is the engine, so the engine is what gets proven.
 
 ## A note on honesty
 
-The parallel speedup is real but **workload-dependent.** The 5-6x figure holds
-for batches of largely independent transactions; workloads dominated by
-shared-state contention (e.g. many trades against one AMM pair, or long
-single-sender nonce chains) will see far less. Every performance claim in this
-project is either the measured 5-6x parallel gain / the opcode count as stated
-in the README, or is explicitly labeled illustrative. See the "Limitations"
-sections of the README and `docs/PARALLEL.md`.
+Earlier versions of this roadmap and the README quoted a "measured 5-6x"
+parallel speedup. That figure came from hard-coded estimates in the demo
+programs, not from a benchmark, and has been withdrawn. The achievable speedup
+for any block is bounded by its conflict structure; `zig build parallel-report`
+and `zig build trace-report` show that bound. A wall-clock figure will be
+published only with the benchmark that produces it.

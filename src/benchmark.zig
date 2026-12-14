@@ -368,11 +368,13 @@ fn benchmarkSimpleTransfer(allocator: Allocator) !void {
         (@as(f64, @floatFromInt(total_time)) / 1_000_000_000);
 
     const result = BenchmarkResult{
-        .name = "Simple transfer (21000 gas)",
+        // Only a STOP is executed; no value transfer or intrinsic-gas logic
+        // runs, so report gas actually used rather than crediting 21000.
+        .name = "Empty call (STOP only)",
         .iterations = iterations,
         .total_time_ns = total_time,
         .ops_per_second = ops_per_second,
-        .gas_per_second = ops_per_second * 21000,
+        .gas_per_second = 0,
     };
     result.print();
 }
@@ -466,11 +468,10 @@ fn benchmarkParallelExecution(allocator: Allocator) !void {
         });
     }
 
-    // Show parallel speedup estimate
-    std.debug.print("\n  Parallel Execution Speedup Estimates:\n", .{});
-    std.debug.print("    2 threads: ~1.8x\n", .{});
-    std.debug.print("    4 threads: ~3.5x\n", .{});
-    std.debug.print("    8 threads: ~5.5x\n", .{});
+    // No end-to-end parallel-vs-sequential measurement exists yet; the
+    // per-thread speedups that used to be printed here were hard-coded.
+    std.debug.print("\n  Parallel speedup: not measured (see docs/BENCHMARK.md).\n", .{});
+    std.debug.print("  For the bound implied by a block's conflicts run `zig build parallel-report`.\n", .{});
 }
 
 fn generateTransactions(allocator: Allocator, count: u32) ![]Transaction {

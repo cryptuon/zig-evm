@@ -6,7 +6,7 @@ Guidelines for contributing to Zig EVM.
 
 ### Prerequisites
 
-- Zig 0.13.0 or later
+- Zig 0.15.2 (0.16 and later are not supported yet)
 - Git
 - Basic understanding of EVM
 

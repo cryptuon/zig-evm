@@ -222,7 +222,6 @@ const result = executeOpcode(opcode) catch |err| switch (err) {
 ///
 /// Performance:
 ///   - O(n) dependency analysis for n transactions
-///   - Expected speedup: 4-6x for typical workloads
 ///   - Memory usage: ~100 bytes per transaction
 pub fn executeTransactionBatch(
     allocator: std.mem.Allocator,

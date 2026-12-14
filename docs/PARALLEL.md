@@ -287,24 +287,18 @@ Batch Size    Throughput    Overhead
 
 ### Thread Count
 
-```
-Threads    Speedup (typical workload)
-─────────────────────────────────────
-1          1.0x (baseline)
-2          1.8-2.0x
-4          3.2-3.8x
-8          5.0-6.5x
-16         6.0-8.0x (diminishing returns)
-```
+No thread-scaling measurement exists yet; an earlier table of expected
+speedups per thread count was an estimate and has been removed. Benchmark
+on your own hardware and workload.
 
 ### Workload Characteristics
 
-**High Parallelism** (5-6x speedup):
+**High parallelism** (short critical path):
 - Many independent transfers
 - Different senders/receivers
 - No shared storage access
 
-**Low Parallelism** (1-2x speedup):
+**Low parallelism** (long critical path):
 - Same sender (nonce ordering)
 - Shared contract state
 - DEX trades on same pair

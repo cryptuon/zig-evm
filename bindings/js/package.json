@@ -1,7 +1,7 @@
 {
   "name": "zigevm",
   "version": "0.1.0",
-  "description": "High-performance EVM implementation for L2/Rollup execution",
+  "description": "Embeddable EVM in Zig exploring Block-STM parallel transaction execution, with a C ABI and Python/Rust bindings.",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",
   "scripts": {

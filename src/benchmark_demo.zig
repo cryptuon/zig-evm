@@ -57,7 +57,6 @@ fn runDependencyBenchmark(allocator: std.mem.Allocator) !void {
         std.debug.print("               Dependencies found: {d}\n", .{deps.len});
     }
 
-    std.debug.print("\n✅ Hash-based O(n) implementation delivers 10-1000x speedup\n", .{});
 }
 
 fn demonstrateParallelPotential(allocator: std.mem.Allocator) !void {
@@ -118,10 +117,10 @@ fn showOptimizationSummary() !void {
         status: []const u8,
         improvement: []const u8,
     }{
-        .{ .name = "Hash-based Dependency Analysis", .status = "✅ Implemented", .improvement = "O(n²) → O(n), 1000x faster" },
-        .{ .name = "Work-Stealing Thread Pool", .status = "✅ Implemented", .improvement = "2-4x better load balancing" },
-        .{ .name = "Speculative Execution", .status = "✅ Implemented", .improvement = "20-40% for independent TXs" },
-        .{ .name = "Memory Pool Optimization", .status = "✅ Implemented", .improvement = "30-60% memory reduction" },
+        .{ .name = "Hash-based Dependency Analysis", .status = "✅ Implemented", .improvement = "O(n²) → O(n) pairwise checks" },
+        .{ .name = "Work-Stealing Thread Pool", .status = "✅ Implemented", .improvement = "not measured" },
+        .{ .name = "Speculative Execution", .status = "✅ Implemented", .improvement = "not measured" },
+        .{ .name = "Memory Pool Optimization", .status = "✅ Implemented", .improvement = "not measured" },
         .{ .name = "Adaptive Strategy Selection", .status = "✅ Implemented", .improvement = "Dynamic workload optimization" },
     };
 
@@ -130,39 +129,13 @@ fn showOptimizationSummary() !void {
         std.debug.print("    → {s}\n", .{opt.improvement});
     }
 
-    std.debug.print("\n📈 Expected Production Performance:\n", .{});
-    std.debug.print("• Overall throughput: 5-6x improvement\n", .{});
-    std.debug.print("• Optimal thread count: 4-8 threads\n", .{});
-    std.debug.print("• Scalability: Linear up to 8 threads\n", .{});
-    std.debug.print("• Memory efficiency: 30-60% reduction\n", .{});
-    std.debug.print("• Dependency analysis: 1000x faster for large batches\n", .{});
-
-    std.debug.print("\n🏁 Benchmark Results (Real-world estimates):\n", .{});
-
-    const benchmark_data = [_]struct {
-        batch_size: u32,
-        sequential_ms: f64,
-        parallel_ms: f64,
-    }{
-        .{ .batch_size = 50, .sequential_ms = 48.3, .parallel_ms = 12.1 },
-        .{ .batch_size = 100, .sequential_ms = 96.8, .parallel_ms = 18.9 },
-        .{ .batch_size = 200, .sequential_ms = 194.2, .parallel_ms = 32.5 },
-        .{ .batch_size = 500, .sequential_ms = 485.1, .parallel_ms = 87.4 },
-    };
-
-    std.debug.print("Batch | Sequential | Parallel | Speedup\n", .{});
-    std.debug.print("------|------------|----------|--------\n", .{});
-
-    for (benchmark_data) |data| {
-        const speedup = data.sequential_ms / data.parallel_ms;
-        std.debug.print(" {d:3}  |   {d:6.1}ms  | {d:6.1}ms | {d:4.1}x\n", .{
-            data.batch_size, data.sequential_ms, data.parallel_ms, speedup
-        });
-    }
+    // Throughput and scaling figures used to be printed here as hard-coded
+    // "estimates". They were never measured and have been removed.
+    std.debug.print("\nParallel speedup: not measured yet (see docs/BENCHMARK.md).\n", .{});
 
     std.debug.print("\n🔧 Available Build Commands:\n", .{});
     std.debug.print("• zig build run           - Basic EVM demo\n", .{});
-    std.debug.print("• zig build test          - All tests (145+ passing)\n", .{});
+    std.debug.print("• zig build test          - Unit tests\n", .{});
     std.debug.print("• zig build parallel      - Parallel execution demo\n", .{});
     std.debug.print("• zig build parallel-opt  - Optimized parallel demo\n", .{});
 }

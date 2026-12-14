@@ -176,11 +176,7 @@ fn showPerformanceScaling(allocator: std.mem.Allocator) !void {
     std.debug.print("✅ Memory pool optimization\n", .{});
     std.debug.print("✅ Adaptive execution strategies\n", .{});
 
-    std.debug.print("\nExpected Production Performance:\n", .{});
-    std.debug.print("• 5-6x throughput improvement for typical workloads\n", .{});
-    std.debug.print("• Linear scaling up to 8 threads\n", .{});
-    std.debug.print("• 1000x faster dependency analysis for large batches\n", .{});
-    std.debug.print("• 30-60% memory usage reduction\n", .{});
+    std.debug.print("\nParallel speedup: not measured yet (see docs/BENCHMARK.md).\n", .{});
 }
 
 fn generateSimpleTransactions(allocator: std.mem.Allocator, count: u32) ![]Transaction {

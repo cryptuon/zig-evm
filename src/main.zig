@@ -159,6 +159,10 @@ pub const Opcode = enum(u8) {
     REVERT = 0xfd,
     INVALID = 0xfe,
     SELFDESTRUCT = 0xff,
+    // Non-exhaustive: any byte is a valid Opcode value, so decoding untrusted
+    // bytecode with @enumFromInt is always defined. Bytes without an
+    // implementation are rejected by the dispatch table (error.UnknownOpcode).
+    _,
 };
 
 pub const OpcodeImpl = struct {

@@ -146,3 +146,20 @@ test "Stack underflow on ADD" {
     const result = evm.execute();
     try expect(result == error.StackUnderflow);
 }
+test "undefined opcode bytes return UnknownOpcode instead of crashing" {
+    // Every byte value must decode safely: untrusted bytecode reaches
+    // execute() through the FFI, and the release libraries are built
+    // without safety checks.
+    var byte: u16 = 0;
+    while (byte <= 0xff) : (byte += 1) {
+        var evm = try EVM.init(std.testing.allocator);
+        defer evm.deinit();
+        if (evm.opcodes.get(@enumFromInt(@as(u8, @intCast(byte)))) != null) continue;
+
+        evm.setGasLimit(100000);
+        const code = [_]u8{@intCast(byte)};
+        evm.code = &code;
+        evm.pc = 0;
+        try std.testing.expectError(error.UnknownOpcode, evm.execute());
+    }
+}

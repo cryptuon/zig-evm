@@ -1,0 +1,17 @@
+.{
+    .name = .zig_evm,
+    .version = "0.1.0",
+    .fingerprint = 0x4689707e511fa824,
+    // Zig 0.15.2 is the supported toolchain (CI pins the same version).
+    // 0.16 and later do not build yet.
+    .minimum_zig_version = "0.15.2",
+    .dependencies = .{},
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+        "include",
+        "LICENSE",
+        "README.md",
+    },
+}

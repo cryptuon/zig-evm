@@ -4,7 +4,7 @@ Notes for coding agents (and humans) working on zig-evm, an embeddable Ethereum 
 
 ## Commands
 
-These match `.github/workflows/ci.yml`. The code targets **Zig 0.15.2** exactly; 0.16 and later do not build yet.
+These match `.github/workflows/ci.yml`. The code targets **Zig 0.15.2** exactly (declared as `minimum_zig_version` in `build.zig.zon` and pinned as `ZIG_VERSION` in CI); 0.14 and earlier, and 0.16 and later, do not build.
 
 ```sh
 zig build test                              # unit tests (test.zig imports every tests/*.zig file)

@@ -252,6 +252,9 @@ pub const ParallelScheduler = struct {
     ready_queue: ArrayList(u32), // Transaction IDs ready for execution
     completed_mask: []bool, // Track which transactions completed
     dependency_count: []u32, // How many dependencies each transaction has
+    /// Guards execution_results and completed_mask, which worker threads
+    /// write while the scheduler thread polls them.
+    results_mutex: std.Thread.Mutex = .{},
 
     pub fn init(allocator: Allocator, thread_count: u32) !*ParallelScheduler {
         const scheduler = try allocator.create(ParallelScheduler);
@@ -335,6 +338,12 @@ pub const ParallelScheduler = struct {
             }
         }
 
+        // One flag per dependency edge so each edge decrements its target's
+        // counter exactly once, however many times we poll.
+        const dep_released = try self.allocator.alloc(bool, dependencies.len);
+        defer self.allocator.free(dep_released);
+        @memset(dep_released, false);
+
         // Execute transactions
         var completed_count: u32 = 0;
         while (completed_count < transactions.len) {
@@ -349,9 +358,11 @@ pub const ParallelScheduler = struct {
             std.Thread.sleep(1000000); // 1ms sleep - replace with proper sync
 
             // Check for completed transactions and update dependencies
-            completed_count = self.processCompletedTransactions(dependencies);
+            completed_count = self.processCompletedTransactions(dependencies, dep_released);
         }
 
+        self.results_mutex.lock();
+        defer self.results_mutex.unlock();
         return self.execution_results.items;
     }
 
@@ -373,7 +384,10 @@ pub const ParallelScheduler = struct {
         try self.thread_pool.submitWork(work_item);
     }
 
-    fn processCompletedTransactions(self: *ParallelScheduler, dependencies: []const Dependency) u32 {
+    fn processCompletedTransactions(self: *ParallelScheduler, dependencies: []const Dependency, dep_released: []bool) u32 {
+        self.results_mutex.lock();
+        defer self.results_mutex.unlock();
+
         var completed_count: u32 = 0;
 
         // Count completed transactions
@@ -382,8 +396,10 @@ pub const ParallelScheduler = struct {
         }
 
         // Update dependency counts for newly ready transactions
-        for (dependencies) |dep| {
+        for (dependencies, 0..) |dep, i| {
+            if (dep_released[i]) continue;
             if (self.completed_mask[dep.from_tx] and !self.completed_mask[dep.to_tx]) {
+                dep_released[i] = true;
                 if (self.dependency_count[dep.to_tx] > 0) {
                     self.dependency_count[dep.to_tx] -= 1;
 
@@ -446,9 +462,14 @@ fn executeTransactionWork(work_item: *WorkItem) void {
         // In a real implementation, this would track all state modifications
     }
 
-    // Store result and mark as completed
-    context.scheduler.execution_results.append(context.scheduler.allocator, result) catch {};
-    context.scheduler.completed_mask[context.tx_id] = true;
+    // Store result and mark as completed. Worker threads run this
+    // concurrently, so the shared list and mask are only touched under lock.
+    {
+        context.scheduler.results_mutex.lock();
+        defer context.scheduler.results_mutex.unlock();
+        context.scheduler.execution_results.append(context.scheduler.allocator, result) catch {};
+        context.scheduler.completed_mask[context.tx_id] = true;
+    }
 
     // Clean up context
     context.scheduler.allocator.destroy(context);
@@ -534,4 +555,35 @@ test "thread pool basic functionality" {
     // Test that pool was created successfully
     try testing.expect(pool.threads.len == 2);
     try testing.expect(!pool.shutdown);
+}
+test "a dependent with two parents is released only after both complete" {
+    const allocator = std.testing.allocator;
+    var scheduler = try ParallelScheduler.init(allocator, 1);
+    defer scheduler.deinit();
+
+    // tx2 depends on tx0 and tx1. Only tx0 has completed.
+    scheduler.completed_mask = try allocator.alloc(bool, 3);
+    scheduler.dependency_count = try allocator.alloc(u32, 3);
+    try scheduler.pending_transactions.resize(allocator, 3);
+    @memcpy(scheduler.completed_mask, &[_]bool{ true, false, false });
+    @memcpy(scheduler.dependency_count, &[_]u32{ 0, 0, 2 });
+
+    const deps = [_]Dependency{
+        .{ .from_tx = 0, .to_tx = 2, .address = [_]u8{0} ** 20, .conflict_type = .write_write },
+        .{ .from_tx = 1, .to_tx = 2, .address = [_]u8{0} ** 20, .conflict_type = .write_write },
+    };
+    var released = [_]bool{ false, false };
+
+    // Polling repeatedly must not keep decrementing tx2's counter.
+    _ = scheduler.processCompletedTransactions(&deps, &released);
+    _ = scheduler.processCompletedTransactions(&deps, &released);
+    _ = scheduler.processCompletedTransactions(&deps, &released);
+
+    try std.testing.expectEqual(@as(u32, 1), scheduler.dependency_count[2]);
+    try std.testing.expectEqual(@as(usize, 0), scheduler.ready_queue.items.len);
+
+    scheduler.completed_mask[1] = true;
+    _ = scheduler.processCompletedTransactions(&deps, &released);
+    try std.testing.expectEqual(@as(u32, 0), scheduler.dependency_count[2]);
+    try std.testing.expectEqualSlices(u32, &[_]u32{2}, scheduler.ready_queue.items);
 }

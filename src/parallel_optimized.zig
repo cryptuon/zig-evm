@@ -245,8 +245,28 @@ pub const WorkStealingThreadPool = struct {
         } else |_| {
             // Fallback to global queue
             try self.global_queue.push(self.allocator, work_item);
-            self.global_condition.signal();
         }
+
+        // Wake idle workers whichever queue received the item. Taking the
+        // mutex orders this after any worker's hasQueuedWork() check, so the
+        // wakeup cannot be lost.
+        self.global_mutex.lock();
+        self.global_condition.broadcast();
+        self.global_mutex.unlock();
+    }
+
+    fn hasQueuedWork(self: *WorkStealingThreadPool) bool {
+        if (self.queueLen(&self.global_queue) > 0) return true;
+        for (self.work_queues) |*queue| {
+            if (self.queueLen(queue) > 0) return true;
+        }
+        return false;
+    }
+
+    fn queueLen(_: *WorkStealingThreadPool, queue: *WorkQueue) usize {
+        queue.mutex.lock();
+        defer queue.mutex.unlock();
+        return queue.items.items.len;
     }
 
     fn workerThread(self: *WorkStealingThreadPool, thread_id: usize) void {
@@ -283,8 +303,10 @@ pub const WorkStealingThreadPool = struct {
             }
 
             // 4. Wait for work or shutdown
+            // Per-thread queues are filled without touching the global queue,
+            // so wait on "any queue has work", not just the global one.
             self.global_mutex.lock();
-            while (self.global_queue.items.items.len == 0 and !self.shutdown) {
+            while (!self.hasQueuedWork() and !self.shutdown) {
                 self.global_condition.wait(&self.global_mutex);
             }
 
@@ -301,6 +323,8 @@ pub const WorkStealingThreadPool = struct {
 pub const SpeculativeExecutor = struct {
     allocator: Allocator,
     checkpoints: AutoHashMap(u32, ExecutionCheckpoint),
+    /// Worker threads create, roll back and commit checkpoints concurrently.
+    mutex: Mutex = .{},
 
     const ExecutionCheckpoint = struct {
         account_states: AutoHashMap([20]u8, AccountSnapshot),
@@ -369,11 +393,16 @@ pub const SpeculativeExecutor = struct {
             try checkpoint.account_states.put(entry.key_ptr.*, snapshot);
         }
 
+        self.mutex.lock();
+        defer self.mutex.unlock();
         try self.checkpoints.put(tx_id, checkpoint);
     }
 
     pub fn rollback(self: *SpeculativeExecutor, tx_id: u32, evm: *EVM) !void {
-        if (self.checkpoints.get(tx_id)) |checkpoint| {
+        self.mutex.lock();
+        const maybe_checkpoint = self.checkpoints.get(tx_id);
+        self.mutex.unlock();
+        if (maybe_checkpoint) |checkpoint| {
             // Restore memory
             if (evm.memory.data.items.len < checkpoint.memory_snapshot.len) {
                 try evm.memory.data.resize(evm.allocator, checkpoint.memory_snapshot.len);
@@ -405,7 +434,10 @@ pub const SpeculativeExecutor = struct {
     }
 
     pub fn commitCheckpoint(self: *SpeculativeExecutor, tx_id: u32) void {
-        if (self.checkpoints.fetchRemove(tx_id)) |entry| {
+        self.mutex.lock();
+        const removed = self.checkpoints.fetchRemove(tx_id);
+        self.mutex.unlock();
+        if (removed) |entry| {
             var checkpoint = entry.value;
             checkpoint.deinit(self.allocator);
         }
@@ -529,6 +561,9 @@ pub const OptimizedParallelScheduler = struct {
     completed_mask: []bool,
     dependency_count: []u32,
     config: ParallelConfig,
+    /// Guards execution_results and completed_mask, which worker threads
+    /// write while the scheduler thread polls them.
+    results_mutex: Mutex = .{},
 
     pub fn init(allocator: Allocator, config: ParallelConfig) !*OptimizedParallelScheduler {
         const scheduler = try allocator.create(OptimizedParallelScheduler);
@@ -593,6 +628,8 @@ pub const OptimizedParallelScheduler = struct {
         // Log performance metrics
         std.log.info("Optimized execution completed in {d}ms", .{@as(f64, @floatFromInt(execution_time)) / 1_000_000.0});
 
+        self.results_mutex.lock();
+        defer self.results_mutex.unlock();
         return self.execution_results.items;
     }
 
@@ -637,6 +674,12 @@ pub const OptimizedParallelScheduler = struct {
     }
 
     fn executeWithOptimizations(self: *OptimizedParallelScheduler, transactions: []const Transaction, dependencies: []const Dependency) !void {
+        // One flag per dependency edge so each edge decrements its target's
+        // counter exactly once, however many times we poll.
+        const dep_released = try self.allocator.alloc(bool, dependencies.len);
+        defer self.allocator.free(dep_released);
+        @memset(dep_released, false);
+
         var completed_count: u32 = 0;
         const total_transactions = @as(u32, @intCast(transactions.len));
 
@@ -652,7 +695,7 @@ pub const OptimizedParallelScheduler = struct {
             while (self.ready_queue.items.len == 0 and completed_count < total_transactions) {
                 std.Thread.sleep(wait_time);
                 wait_time = @min(wait_time * 2, 1_000_000); // Cap at 1ms
-                completed_count = self.processCompletedTransactions(dependencies);
+                completed_count = self.processCompletedTransactions(dependencies, dep_released);
             }
         }
     }
@@ -674,15 +717,20 @@ pub const OptimizedParallelScheduler = struct {
         try self.thread_pool.submitWork(work_item);
     }
 
-    fn processCompletedTransactions(self: *OptimizedParallelScheduler, dependencies: []const Dependency) u32 {
+    fn processCompletedTransactions(self: *OptimizedParallelScheduler, dependencies: []const Dependency, dep_released: []bool) u32 {
+        self.results_mutex.lock();
+        defer self.results_mutex.unlock();
+
         var completed_count: u32 = 0;
 
         for (self.completed_mask[0..self.pending_transactions.items.len]) |completed| {
             if (completed) completed_count += 1;
         }
 
-        for (dependencies) |dep| {
+        for (dependencies, 0..) |dep, i| {
+            if (dep_released[i]) continue;
             if (self.completed_mask[dep.from_tx] and !self.completed_mask[dep.to_tx]) {
+                dep_released[i] = true;
                 if (self.dependency_count[dep.to_tx] > 0) {
                     self.dependency_count[dep.to_tx] -= 1;
 
@@ -729,6 +777,8 @@ fn executeOptimizedTransactionWork(work_item: *WorkItem) void {
     evm.applyTransaction(context.transaction) catch |err| {
         if (context.use_speculation) {
             context.scheduler.speculative_executor.rollback(context.tx_id, evm) catch {};
+            // Free the checkpoint now that it has been restored.
+            context.scheduler.speculative_executor.commitCheckpoint(context.tx_id);
         }
         result.error_msg = context.scheduler.allocator.dupe(u8, @errorName(err)) catch null;
     };
@@ -742,9 +792,13 @@ fn executeOptimizedTransactionWork(work_item: *WorkItem) void {
         }
     }
 
-    // Store result atomically
-    context.scheduler.execution_results.append(context.scheduler.allocator, result) catch {};
-    context.scheduler.completed_mask[context.tx_id] = true;
+    // Store result and mark as completed under the scheduler's lock.
+    {
+        context.scheduler.results_mutex.lock();
+        defer context.scheduler.results_mutex.unlock();
+        context.scheduler.execution_results.append(context.scheduler.allocator, result) catch {};
+        context.scheduler.completed_mask[context.tx_id] = true;
+    }
 
     context.scheduler.allocator.destroy(context);
 }
@@ -817,4 +871,42 @@ fn generateTestTransactions(allocator: Allocator, count: u32) ![]Transaction {
     }
 
     return transactions;
+}
+test "work-stealing pool runs work submitted to per-thread queues (no lost wakeup)" {
+    const allocator = std.testing.allocator;
+    const Counter = struct {
+        var hits = std.atomic.Value(u32).init(0);
+        fn run(_: *WorkItem) void {
+            _ = hits.fetchAdd(1, .seq_cst);
+        }
+    };
+    Counter.hits.store(0, .seq_cst);
+
+    const pool = try WorkStealingThreadPool.init(allocator, 2);
+    // Give the workers time to reach the idle wait before submitting.
+    std.Thread.sleep(20 * std.time.ns_per_ms);
+
+    var dummy: u8 = 0;
+    for (0..16) |_| {
+        try pool.submitWork(.{ .execute_fn = Counter.run, .context = &dummy });
+    }
+
+    var waited_ms: u32 = 0;
+    while (Counter.hits.load(.seq_cst) < 16 and waited_ms < 5000) : (waited_ms += 1) {
+        std.Thread.sleep(std.time.ns_per_ms);
+    }
+    pool.deinit();
+    try std.testing.expectEqual(@as(u32, 16), Counter.hits.load(.seq_cst));
+}
+
+test "optimized scheduler completes a batch with one thread" {
+    const allocator = std.testing.allocator;
+    var scheduler = try OptimizedParallelScheduler.init(allocator, .{ .max_threads = 1, .enable_speculative_execution = false });
+    defer scheduler.deinit();
+
+    const transactions = try generateTestTransactions(allocator, 20);
+    defer allocator.free(transactions);
+
+    const results = try scheduler.executeTransactionBatch(transactions);
+    try std.testing.expectEqual(@as(usize, 20), results.len);
 }

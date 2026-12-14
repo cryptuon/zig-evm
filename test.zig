@@ -29,4 +29,7 @@ comptime {
     _ = @import("src/state_key.zig");
     _ = @import("src/mvcc.zig");
     _ = @import("src/access_set.zig");
+
+    // Parallel schedulers
+    _ = @import("src/parallel_optimized.zig");
 }

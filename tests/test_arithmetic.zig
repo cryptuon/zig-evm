@@ -12,8 +12,8 @@ test "SUB opcode" {
     defer evm.deinit();
 
     // Push two values: 30 - 10 = 20
-    try evm.stack.push(allocator, BigInt.init(30));
     try evm.stack.push(allocator, BigInt.init(10));
+    try evm.stack.push(allocator, BigInt.init(30));
 
     // Execute SUB bytecode
     const bytecode = &[_]u8{0x03}; // SUB
@@ -39,8 +39,8 @@ test "DIV opcode" {
     defer evm.deinit();
 
     // Push two values: 20 / 4 = 5
-    try evm.stack.push(allocator, BigInt.init(20));
     try evm.stack.push(allocator, BigInt.init(4));
+    try evm.stack.push(allocator, BigInt.init(20));
 
     // Execute DIV bytecode
     const bytecode = &[_]u8{0x04}; // DIV
@@ -66,8 +66,8 @@ test "DIV by zero" {
     defer evm.deinit();
 
     // Push values: 10 / 0 = 0 (EVM rule)
-    try evm.stack.push(allocator, BigInt.init(10));
     try evm.stack.push(allocator, BigInt.init(0));
+    try evm.stack.push(allocator, BigInt.init(10));
 
     // Execute DIV bytecode
     const bytecode = &[_]u8{0x04}; // DIV
@@ -93,8 +93,8 @@ test "MOD opcode" {
     defer evm.deinit();
 
     // Push two values: 17 % 5 = 2
-    try evm.stack.push(allocator, BigInt.init(17));
     try evm.stack.push(allocator, BigInt.init(5));
+    try evm.stack.push(allocator, BigInt.init(17));
 
     // Execute MOD bytecode
     const bytecode = &[_]u8{0x06}; // MOD
@@ -119,8 +119,9 @@ test "Complex arithmetic: (100 - 30) / 7" {
     var evm = try EVM.init(allocator);
     defer evm.deinit();
 
-    // Execute: PUSH1 100, PUSH1 30, SUB, PUSH1 7, DIV, STOP
-    const bytecode = &[_]u8{ 0x60, 0x64, 0x60, 0x1E, 0x03, 0x60, 0x07, 0x04, 0x00 };
+    // Operands are pushed right-to-left (top of stack is the left operand):
+    // PUSH1 7, PUSH1 30, PUSH1 100, SUB, DIV, STOP
+    const bytecode = &[_]u8{ 0x60, 0x07, 0x60, 0x1E, 0x60, 0x64, 0x03, 0x04, 0x00 };
     evm.code = bytecode;
     evm.pc = 0;
 

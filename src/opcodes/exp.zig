@@ -15,45 +15,32 @@ pub fn getImpl() struct { code: u8, impl: OpcodeImpl } {
     };
 }
 
-fn execute(evm: *EVM) !void {
-    if (evm.stack.pop()) |b| {
-        if (evm.stack.pop()) |a| {
-            // Simplified exponentiation - only handle small exponents to avoid overflow
-            if (b.fitsInU64() and a.fitsInU64()) {
-                const base = a.data[0];
-                const exponent = b.data[0];
+/// Dynamic gas per byte of exponent (EIP-160).
+pub const EXP_BYTE_GAS: u64 = 50;
 
-                if (exponent == 0) {
-                    // Any number to the power of 0 is 1
-                    try evm.stack.push(evm.allocator, BigInt.init(1));
-                } else if (base == 0) {
-                    // 0 to any positive power is 0
-                    try evm.stack.push(evm.allocator, BigInt.init(0));
-                } else if (base == 1) {
-                    // 1 to any power is 1
-                    try evm.stack.push(evm.allocator, BigInt.init(1));
-                } else if (exponent > 64) {
-                    // For large exponents with base > 1, return 0 (EVM would run out of gas)
-                    try evm.stack.push(evm.allocator, BigInt.init(0));
-                } else {
-                    // Simple exponentiation by repeated multiplication
-                    var result: u64 = 1;
-                    var i: u64 = 0;
-                    while (i < exponent) : (i += 1) {
-                        const overflow = @mulWithOverflow(result, base);
-                        if (overflow[1] != 0) {
-                            // Overflow occurred, return 0
-                            result = 0;
-                            break;
-                        }
-                        result = overflow[0];
-                    }
-                    try evm.stack.push(evm.allocator, BigInt.init(result));
-                }
-            } else {
-                // For larger numbers, return 0 (would require complex arbitrary precision)
-                try evm.stack.push(evm.allocator, BigInt.init(0));
-            }
-        } else return error.StackUnderflow;
-    } else return error.StackUnderflow;
+// Operand order follows the Yellow Paper: base = top of stack, exponent =
+// next. The result wraps modulo 2^256, like every EVM arithmetic op.
+fn execute(evm: *EVM) !void {
+    const base = evm.stack.pop() orelse return error.StackUnderflow;
+    const exponent = evm.stack.pop() orelse return error.StackUnderflow;
+
+    // The static 10 gas is charged by the interpreter loop; add 50 per
+    // significant byte of the exponent.
+    const exp_bytes: u64 = (exponent.bitLength() + 7) / 8;
+    try evm.consumeGas(EXP_BYTE_GAS * exp_bytes);
+
+    try evm.stack.push(evm.allocator, pow(base, exponent));
+}
+
+/// base^exponent mod 2^256 by square-and-multiply.
+pub fn pow(base: BigInt, exponent: BigInt) BigInt {
+    var result = BigInt.one();
+    var b = base;
+    var e = exponent;
+    while (!e.isZero()) {
+        if (e.data[0] & 1 == 1) result = result.mul(b);
+        b = b.mul(b);
+        e = e.shr(1);
+    }
+    return result;
 }

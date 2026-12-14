@@ -12,8 +12,8 @@ test "LT opcode - less than true" {
     defer evm.deinit();
 
     // Push two values: 5 < 10 = true (1)
-    try evm.stack.push(allocator, BigInt.init(5));
     try evm.stack.push(allocator, BigInt.init(10));
+    try evm.stack.push(allocator, BigInt.init(5));
 
     // Execute LT bytecode
     const bytecode = &[_]u8{0x10}; // LT
@@ -39,8 +39,8 @@ test "LT opcode - less than false" {
     defer evm.deinit();
 
     // Push two values: 15 < 10 = false (0)
-    try evm.stack.push(allocator, BigInt.init(15));
     try evm.stack.push(allocator, BigInt.init(10));
+    try evm.stack.push(allocator, BigInt.init(15));
 
     // Execute LT bytecode
     const bytecode = &[_]u8{0x10}; // LT
@@ -66,8 +66,8 @@ test "GT opcode - greater than true" {
     defer evm.deinit();
 
     // Push two values: 15 > 10 = true (1)
-    try evm.stack.push(allocator, BigInt.init(15));
     try evm.stack.push(allocator, BigInt.init(10));
+    try evm.stack.push(allocator, BigInt.init(15));
 
     // Execute GT bytecode
     const bytecode = &[_]u8{0x11}; // GT

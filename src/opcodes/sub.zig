@@ -14,10 +14,11 @@ pub fn getImpl() struct { code: u8, impl: OpcodeImpl } {
     };
 }
 
+// Operand order follows the Yellow Paper: a = top of stack (mu_s[0]),
+// b = next (mu_s[1]). BigInt helpers implement full 256-bit semantics
+// (division by zero yields 0; signed ops use two's complement).
 fn execute(evm: *EVM) !void {
-    if (evm.stack.pop()) |b| {
-        if (evm.stack.pop()) |a| {
-            try evm.stack.push(evm.allocator, a.sub(b));
-        } else return error.StackUnderflow;
-    } else return error.StackUnderflow;
+    const a = evm.stack.pop() orelse return error.StackUnderflow;
+    const b = evm.stack.pop() orelse return error.StackUnderflow;
+    try evm.stack.push(evm.allocator, a.sub(b));
 }

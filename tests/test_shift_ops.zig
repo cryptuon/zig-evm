@@ -168,7 +168,7 @@ test "SAR: negative number arithmetic right shift" {
     defer evm.deinit();
 
     // Test -8 >>> 1 = -4 (sign extension)
-    const neg_eight = BigInt.init(@as(u64, @bitCast(@as(i64, -8))));
+    const neg_eight = BigInt.init(8).negate();
     try evm.stack.push(evm.allocator, neg_eight);
     try evm.stack.push(evm.allocator, BigInt.init(1));
 
@@ -178,8 +178,7 @@ test "SAR: negative number arithmetic right shift" {
     try evm.execute();
 
     const result = evm.stack.pop().?;
-    const result_signed = @as(i64, @bitCast(result.data[0]));
-    try testing.expect(result_signed == -4);
+    try testing.expect(result.eq(BigInt.init(4).negate()));
 }
 
 test "SAR: large negative shift" {
@@ -225,7 +224,7 @@ test "SAR: zero shift preserves value" {
     defer evm.deinit();
 
     // Test -42 >>> 0 = -42
-    const neg_fortytwo = BigInt.init(@as(u64, @bitCast(@as(i64, -42))));
+    const neg_fortytwo = BigInt.init(42).negate();
     try evm.stack.push(evm.allocator, neg_fortytwo);
     try evm.stack.push(evm.allocator, BigInt.init(0));
 
@@ -235,6 +234,36 @@ test "SAR: zero shift preserves value" {
     try evm.execute();
 
     const result = evm.stack.pop().?;
-    const result_signed = @as(i64, @bitCast(result.data[0]));
-    try testing.expect(result_signed == -42);
+    try testing.expect(result.eq(BigInt.init(42).negate()));
+}
+test "SAR: 256-bit negative shifted by more than 64 bits stays sign-extended" {
+    var evm = try EVM.init(testing.allocator);
+    defer evm.deinit();
+
+    // -(2^100) >> 70 = -(2^30)
+    var two_pow_100 = BigInt.zero();
+    two_pow_100.data[1] = @as(u64, 1) << 36;
+    try evm.stack.push(evm.allocator, two_pow_100.negate());
+    try evm.stack.push(evm.allocator, BigInt.init(70));
+
+    evm.code = &[_]u8{0x1d}; // SAR
+    evm.pc = 0;
+    try evm.execute();
+
+    const result = evm.stack.pop().?;
+    try testing.expect(result.eq(BigInt.init(@as(u64, 1) << 30).negate()));
+}
+
+test "SAR: 2^63 is positive in 256 bits" {
+    var evm = try EVM.init(testing.allocator);
+    defer evm.deinit();
+
+    try evm.stack.push(evm.allocator, BigInt.init(0x8000000000000000));
+    try evm.stack.push(evm.allocator, BigInt.init(63));
+
+    evm.code = &[_]u8{0x1d}; // SAR
+    evm.pc = 0;
+    try evm.execute();
+
+    try testing.expect(evm.stack.pop().?.eq(BigInt.one()));
 }

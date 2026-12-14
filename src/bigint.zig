@@ -158,7 +158,10 @@ pub const BigInt = struct {
         // Process each bit from most significant to least significant
         var bit_idx: i32 = 255;
         while (bit_idx >= 0) : (bit_idx -= 1) {
-            // Shift remainder left by 1
+            // Shift remainder left by 1, keeping the bit that falls off the
+            // top: with a divisor >= 2^255 the shifted remainder can need 257
+            // bits, and dropping that bit gives a wrong result.
+            const overflow = (remainder.data[3] >> 63) != 0;
             remainder = remainder.shl(1);
 
             // Set the lowest bit of remainder to the current bit of dividend
@@ -167,8 +170,10 @@ pub const BigInt = struct {
             const bit = (self.data[word_idx] >> bit_pos) & 1;
             remainder.data[0] |= bit;
 
-            // If remainder >= divisor, subtract divisor and set quotient bit
-            if (remainder.gte(divisor)) {
+            // If remainder >= divisor, subtract divisor and set quotient bit.
+            // When overflow is set the true remainder is 2^256 + remainder,
+            // and the wrapping subtraction yields the correct value.
+            if (overflow or remainder.gte(divisor)) {
                 remainder = remainder.sub(divisor);
                 const q_word_idx: usize = @intCast(@divFloor(bit_idx, 64));
                 const q_bit_pos: u6 = @intCast(@mod(bit_idx, 64));
@@ -265,24 +270,11 @@ pub const BigInt = struct {
             carry = carry1 + carry2;
         }
 
-        // If there was overflow (carry > 0), we need extended arithmetic
-        if (carry > 0) {
-            // result = (2^256 + result) mod n
-            // 2^256 mod n + result mod n, then mod n again
-            // For simplicity, use iterative subtraction for overflow case
-            while (result.gte(n)) {
-                result = result.sub(n);
-            }
-            // Handle the 2^256 part: 2^256 = (2^256 mod n)
-            // This is complex - for now, we'll use the fact that
-            // if there's overflow, we can compute: (max + 1 - n + result) mod n
-            const max_mod_n = BigInt.max().mod(n).add(BigInt.one()).mod(n);
-            result = result.add(max_mod_n).mod(n);
-        } else {
-            result = result.mod(n);
-        }
-
-        return result;
+        // Reduce the 257-bit sum (carry:result) with the 512-bit reducer.
+        // The previous version subtracted n in a loop, which never finished
+        // for small n when the sum overflowed 2^256.
+        const wide = [8]u64{ result.data[0], result.data[1], result.data[2], result.data[3], carry, 0, 0, 0 };
+        return mod512by256(wide, n);
     }
 
     /// (a * b) % n with full precision (512-bit intermediate)
@@ -316,7 +308,8 @@ pub const BigInt = struct {
         // Process each bit from most significant (bit 511) to least significant (bit 0)
         var bit_idx: i32 = 511;
         while (bit_idx >= 0) : (bit_idx -= 1) {
-            // Shift remainder left by 1
+            // Shift remainder left by 1 (see divmod for the overflow case)
+            const overflow = (remainder.data[3] >> 63) != 0;
             remainder = remainder.shl(1);
 
             // Get current bit from 512-bit dividend
@@ -326,7 +319,7 @@ pub const BigInt = struct {
             remainder.data[0] |= bit;
 
             // If remainder >= divisor, subtract
-            if (remainder.gte(divisor)) {
+            if (overflow or remainder.gte(divisor)) {
                 remainder = remainder.sub(divisor);
             }
         }
@@ -671,4 +664,36 @@ test "toU256 round-trips through big-endian bytes" {
     for (&bytes, 0..) |*b, i| b.* = @intCast(i + 1);
     const v = BigInt.fromBytes(bytes);
     try @import("std").testing.expectEqual(@as(u256, 0x0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20), v.toU256());
+}
+
+test "div and mod with a divisor >= 2^255" {
+    const std = @import("std");
+    const max = BigInt.max();
+    var half = BigInt.zero();
+    half.data[3] = 0x8000000000000000; // 2^255
+    // (2^256 - 1) / 2^255 = 1, remainder 2^255 - 1
+    try std.testing.expect(max.div(half).eq(BigInt.one()));
+    try std.testing.expect(max.mod(half).eq(half.sub(BigInt.one())));
+    // (2^256 - 1) / (2^256 - 2) = 1, remainder 1
+    const max_minus_one = max.sub(BigInt.one());
+    try std.testing.expect(max.div(max_minus_one).eq(BigInt.one()));
+    try std.testing.expect(max.mod(max_minus_one).eq(BigInt.one()));
+}
+
+test "addmod with an overflowing sum and a small modulus terminates" {
+    const std = @import("std");
+    // (2^256 - 1) + (2^256 - 1) = 2^257 - 2; mod 3: 2^257 = 2 (mod 3), so 0.
+    const r = BigInt.addmod(BigInt.max(), BigInt.max(), BigInt.init(3));
+    try std.testing.expect(r.eq(BigInt.zero()));
+    // (2^256 - 1) + 1 = 2^256; 2^256 mod 7 = 2
+    const r2 = BigInt.addmod(BigInt.max(), BigInt.one(), BigInt.init(7));
+    try std.testing.expect(r2.eq(BigInt.init(2)));
+}
+
+test "mulmod with a modulus >= 2^255" {
+    const std = @import("std");
+    const max = BigInt.max();
+    const m = max.sub(BigInt.one()); // 2^256 - 2
+    // (2^256 - 1)^2 mod (2^256 - 2) = 1^2 = 1
+    try std.testing.expect(BigInt.mulmod(max, max, m).eq(BigInt.one()));
 }

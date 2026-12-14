@@ -183,8 +183,8 @@ test "Complex flow control" {
     defer evm.deinit();
 
     // Complex flow: conditional jumps and loops simulation
-    // Position 0: PUSH1 5 (2 bytes)
-    // Position 2: PUSH1 3 (2 bytes)
+    // Position 0: PUSH1 3 (2 bytes)
+    // Position 2: PUSH1 5 (2 bytes)
     // Position 4: GT (1 byte)
     // Position 5: PUSH1 12 (2 bytes)
     // Position 7: JUMPI (1 byte)
@@ -195,9 +195,9 @@ test "Complex flow control" {
     // Position 13: PUSH1 42 (2 bytes)
     // Position 15: STOP (1 byte)
     const bytecode = &[_]u8{
-        0x60, 0x05, // PUSH1 5 - positions 0,1
-        0x60, 0x03, // PUSH1 3 - positions 2,3
-        0x11, // GT (5 > 3 = true) - position 4
+        0x60, 0x03, // PUSH1 3 - positions 0,1
+        0x60, 0x05, // PUSH1 5 - positions 2,3
+        0x11, // GT (top 5 > next 3 = true) - position 4
         0x60, 0x0C, // PUSH1 12 (jump dest) - positions 5,6
         0x57, // JUMPI (jump if true) - position 7
         0x60, 0x00, // PUSH1 0 (shouldn't execute) - positions 8,9

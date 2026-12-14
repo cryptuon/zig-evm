@@ -35,8 +35,8 @@ test "SDIV signed division" {
     defer evm.deinit();
 
     // Test positive division: 20 / 4 = 5
-    try evm.stack.push(allocator, BigInt.init(20));
     try evm.stack.push(allocator, BigInt.init(4));
+    try evm.stack.push(allocator, BigInt.init(20));
 
     const bytecode = &[_]u8{0x05}; // SDIV
     evm.code = bytecode;
@@ -60,8 +60,8 @@ test "SDIV signed division by zero" {
     defer evm.deinit();
 
     // Test division by zero: 10 / 0 = 0 (EVM rule)
-    try evm.stack.push(allocator, BigInt.init(10));
     try evm.stack.push(allocator, BigInt.init(0));
+    try evm.stack.push(allocator, BigInt.init(10));
 
     const bytecode = &[_]u8{0x05}; // SDIV
     evm.code = bytecode;
@@ -85,8 +85,8 @@ test "SLT signed less than" {
     defer evm.deinit();
 
     // Test positive comparison: 5 < 10 = true
-    try evm.stack.push(allocator, BigInt.init(5));
     try evm.stack.push(allocator, BigInt.init(10));
+    try evm.stack.push(allocator, BigInt.init(5));
 
     const bytecode = &[_]u8{0x12}; // SLT
     evm.code = bytecode;

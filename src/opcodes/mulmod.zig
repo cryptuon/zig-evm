@@ -15,20 +15,12 @@ pub fn getImpl() struct { code: u8, impl: OpcodeImpl } {
     };
 }
 
+// Operand order follows the Yellow Paper: a = top of stack, b = next,
+// N = third. Result is (a * b) mod N computed without intermediate
+// overflow; N == 0 yields 0.
 fn execute(evm: *EVM) !void {
-    if (evm.stack.pop()) |n| {
-        if (evm.stack.pop()) |b| {
-            if (evm.stack.pop()) |a| {
-                // Check for modulo by zero
-                if (n.isZero()) {
-                    try evm.stack.push(evm.allocator, BigInt.init(0));
-                } else {
-                    // (a * b) % n
-                    const product = a.mul(b);
-                    const result = product.mod(n);
-                    try evm.stack.push(evm.allocator, result);
-                }
-            } else return error.StackUnderflow;
-        } else return error.StackUnderflow;
-    } else return error.StackUnderflow;
+    const a = evm.stack.pop() orelse return error.StackUnderflow;
+    const b = evm.stack.pop() orelse return error.StackUnderflow;
+    const n = evm.stack.pop() orelse return error.StackUnderflow;
+    try evm.stack.push(evm.allocator, BigInt.mulmod(a, b, n));
 }

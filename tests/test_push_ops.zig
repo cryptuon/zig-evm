@@ -35,12 +35,12 @@ test "PUSH8: push 8 bytes (full word)" {
     try evm.execute();
 
     const result = evm.stack.pop().?;
-    // Should be 0x0102030405060708 in data[3] (most significant)
+    // 8 bytes fit in the least significant limb (data[0]).
     const expected: u64 = 0x0102030405060708;
-    try testing.expect(result.data[0] == 0);
+    try testing.expect(result.data[0] == expected);
     try testing.expect(result.data[1] == 0);
     try testing.expect(result.data[2] == 0);
-    try testing.expect(result.data[3] == expected);
+    try testing.expect(result.data[3] == 0);
 }
 
 test "PUSH16: push 16 bytes (two words)" {
@@ -58,12 +58,11 @@ test "PUSH16: push 16 bytes (two words)" {
     try evm.execute();
 
     const result = evm.stack.pop().?;
-    // For 16 bytes: 0x01..0x10
-    // Based on debug output, bytes are arranged differently than expected
-    try testing.expect(result.data[0] == 0);
-    try testing.expect(result.data[1] == 0);
-    try testing.expect(result.data[2] == 0x0102030405060708); // First 8 bytes (missing leading zeros)
-    try testing.expect(result.data[3] == 0x090a0b0c0d0e0f10); // Second 8 bytes
+    // Value 0x0102...10; limbs are little-endian (data[0] least significant).
+    try testing.expect(result.data[0] == 0x090a0b0c0d0e0f10);
+    try testing.expect(result.data[1] == 0x0102030405060708);
+    try testing.expect(result.data[2] == 0);
+    try testing.expect(result.data[3] == 0);
 }
 
 test "PUSH32: push maximum 32 bytes" {
@@ -84,11 +83,11 @@ test "PUSH32: push maximum 32 bytes" {
     try evm.execute();
 
     const result = evm.stack.pop().?;
-    // All four words should be filled
-    try testing.expect(result.data[0] == 0x0102030405060708);
-    try testing.expect(result.data[1] == 0x090a0b0c0d0e0f10);
-    try testing.expect(result.data[2] == 0x1112131415161718);
-    try testing.expect(result.data[3] == 0x191a1b1c1d1e1f20);
+    // All four limbs filled; the first pushed byte is the most significant.
+    try testing.expect(result.data[0] == 0x191a1b1c1d1e1f20);
+    try testing.expect(result.data[1] == 0x1112131415161718);
+    try testing.expect(result.data[2] == 0x090a0b0c0d0e0f10);
+    try testing.expect(result.data[3] == 0x0102030405060708);
 }
 
 test "PUSH20: ethereum address size" {
@@ -108,11 +107,11 @@ test "PUSH20: ethereum address size" {
     try evm.execute();
 
     const result = evm.stack.pop().?;
-    // 20 bytes: 0x01..0x14 - using actual output
-    try testing.expect(result.data[0] == 0);
-    try testing.expect(result.data[1] == 0x1020304);
-    try testing.expect(result.data[2] == 0x5060708090A0B0C);
-    try testing.expect(result.data[3] == 0xD0E0F1011121314);
+    // 20 bytes 0x01..0x14 occupy the low 160 bits.
+    try testing.expect(result.data[0] == 0x0D0E0F1011121314);
+    try testing.expect(result.data[1] == 0x05060708090A0B0C);
+    try testing.expect(result.data[2] == 0x01020304);
+    try testing.expect(result.data[3] == 0);
 }
 
 test "PUSH opcodes boundary test" {
@@ -129,9 +128,30 @@ test "PUSH opcodes boundary test" {
     try evm.execute();
 
     const result = evm.stack.pop().?;
-    // 9 bytes: 0x01-0x09 - using actual output
-    try testing.expect(result.data[0] == 0);
-    try testing.expect(result.data[1] == 0);
-    try testing.expect(result.data[2] == 0x1);
-    try testing.expect(result.data[3] == 0x203040506070809);
+    // 9 bytes 0x01..0x09: the top byte spills into data[1].
+    try testing.expect(result.data[0] == 0x0203040506070809);
+    try testing.expect(result.data[1] == 0x01);
+    try testing.expect(result.data[2] == 0);
+    try testing.expect(result.data[3] == 0);
+}
+test "PUSH1..PUSH32 match BigInt.fromBytes of the left-padded immediate" {
+    inline for (1..33) |n| {
+        var evm = try EVM.init(testing.allocator);
+        defer evm.deinit();
+
+        var code: [33]u8 = undefined;
+        code[0] = 0x5f + n; // PUSHn
+        var padded = [_]u8{0} ** 32;
+        for (0..n) |i| {
+            const b: u8 = @intCast(0x80 + i); // high bit set catches sign/limb mix-ups
+            code[1 + i] = b;
+            padded[32 - n + i] = b;
+        }
+        evm.code = code[0 .. 1 + n];
+        evm.pc = 0;
+        try evm.execute();
+
+        const result = evm.stack.pop().?;
+        try testing.expectEqual(BigInt.fromBytes(padded).data, result.data);
+    }
 }

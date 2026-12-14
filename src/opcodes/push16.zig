@@ -32,8 +32,8 @@ fn execute(evm: *EVM) !void {
         const byte_in_word = global_pos % 8;
         const shift_amount = @as(u6, @intCast(byte_in_word * 8));
         
-        // Store in appropriate word (data[3] is most significant)
-        value.data[3 - word_idx] |= (@as(u64, byte_val) << shift_amount);
+        // BigInt limbs are little-endian: data[0] is least significant
+        value.data[word_idx] |= (@as(u64, byte_val) << shift_amount);
     }
 
     evm.pc += 16;

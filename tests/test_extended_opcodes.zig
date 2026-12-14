@@ -50,13 +50,16 @@ test "PUSH32 opcode" {
 
     // Check result - verify the pattern was loaded correctly
     if (evm.stack.pop()) |result| {
-        // First word should contain bytes 1-8 in big-endian
-        const expected_word0: u64 = 0x0102030405060708;
-        try expect(result.data[0] == expected_word0);
+        // Limbs are little-endian: bytes 1-8 (most significant) land in data[3]
+        const expected_word3: u64 = 0x0102030405060708;
+        try expect(result.data[3] == expected_word3);
 
-        // Second word should contain bytes 9-16
-        const expected_word1: u64 = 0x090A0B0C0D0E0F10;
-        try expect(result.data[1] == expected_word1);
+        // Bytes 9-16 land in data[2]
+        const expected_word2: u64 = 0x090A0B0C0D0E0F10;
+        try expect(result.data[2] == expected_word2);
+
+        // Bytes 25-32 (least significant) land in data[0]
+        try expect(result.data[0] == 0x191A1B1C1D1E1F20);
     } else {
         try expect(false);
     }

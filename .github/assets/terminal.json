@@ -1,0 +1,12 @@
+{
+  "title": "zig-evm (Zig 0.15.2)",
+  "cwd": ".",
+  "steps": [
+    {"cmd": "# Run the 27 built-in compliance vectors (not the official ethereum/tests suite)"},
+    {"cmd": "zig build compliance --cache-dir /tmp/zevm/c --prefix /tmp/zevm/out 2>&1 | tail -7", "show": "zig build compliance", "max_lines": 8, "timeout": 300},
+    {"cmd": "# Replay a JSON state test and check the post-state"},
+    {"cmd": "zig build state-test --cache-dir /tmp/zevm/c --prefix /tmp/zevm/out -- testdata/sample_state_test.json", "show": "zig build state-test -- testdata/sample_state_test.json", "max_lines": 4, "timeout": 300},
+    {"cmd": "# Conflict structure of a synthetic block: a speedup bound (n / critical path), not a benchmark"},
+    {"cmd": "zig build parallel-report --cache-dir /tmp/zevm/c --prefix /tmp/zevm/out", "show": "zig build parallel-report", "max_lines": 10, "timeout": 300}
+  ]
+}

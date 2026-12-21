@@ -1,25 +1,219 @@
-# Zig EVM
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/banner-dark.svg">
+    <img src=".github/assets/banner-light.svg" alt="Zig EVM: embeddable EVM in Zig exploring Block-STM parallel execution" width="100%">
+  </picture>
+</p>
 
-An embeddable Ethereum Virtual Machine written in Zig, with experimental
-parallel transaction execution and a C ABI so Python, Rust and C can embed the
-interpreter directly. It is an execution engine, not a chain: the goal is a
-library you can link into an L2 sequencer, rollup prover, simulator or indexer.
+<p align="center">
+  <a href="https://github.com/cryptuon/zig-evm/actions/workflows/ci.yml"><img src="https://github.com/cryptuon/zig-evm/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
+  <a href="#status"><img src="https://img.shields.io/badge/status-research_prototype-orange" alt="Status: research prototype"></a>
+  <a href="#status"><img src="https://img.shields.io/badge/token-none-lightgrey" alt="Token: none"></a>
+  <a href="https://ziglang.org/download/#release-0.15.2"><img src="https://img.shields.io/badge/Zig-0.15.2-f7a41d?logo=zig&logoColor=white" alt="Zig 0.15.2"></a>
+  <a href="https://github.com/cryptuon/zig-evm/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22"><img src="https://img.shields.io/github/issues/cryptuon/zig-evm/good%20first%20issue?label=good%20first%20issues" alt="Good first issues"></a>
+  <a href="https://github.com/cryptuon/zig-evm/discussions"><img src="https://img.shields.io/github/discussions/cryptuon/zig-evm" alt="Discussions"></a>
+</p>
 
-**Status: research prototype.** The interpreter passes its own unit tests and a
-small set of built-in vectors, but it does not yet run the official Ethereum
-test suites, lacks Shanghai/Cancun opcodes such as `PUSH0`, `TLOAD`/`TSTORE`
-and `MCOPY`, and has not been audited. There is no wall-clock benchmark of
-parallel against sequential execution yet, so this README makes no speedup
-claim; see [Performance](#performance).
+<p align="center">
+  <a href="https://docs.cryptuon.com/zig-evm/">Docs</a> ·
+  <a href="https://zig-evm.cryptuon.com/">Website</a> ·
+  <a href="https://github.com/orgs/cryptuon/projects/1">Roadmap board</a> ·
+  <a href="https://github.com/cryptuon/zig-evm/discussions">Discussions</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a> ·
+  <a href="https://github.com/cryptuon/talent">Talent hub</a>
+</p>
+
+## What and why
+
+Zig EVM is an embeddable Ethereum Virtual Machine written in Zig, with
+experimental Block-STM parallel transaction execution and a C ABI so Python,
+Rust and C can embed the interpreter directly. It is an execution engine, not a
+chain: the goal is a library you can link into an L2 sequencer, rollup prover,
+simulator or indexer. Parallel EVM execution is now on Ethereum's own roadmap
+([EIP-7928 Block-Level Access Lists](https://eips.ethereum.org/EIPS/eip-7928),
+part of Glamsterdam); Zig EVM explores the parallel core as a small library
+rather than a new network.
+
+<p align="center"><img src=".github/assets/terminal.svg" alt="Terminal session: zig build compliance passes 27 of 27 built-in vectors, a JSON state test replays with 0 mismatches, and parallel-report prints the conflict-structure speedup bound for a synthetic block" width="860"></p>
+
+## Status
+
+**Research prototype.** The interpreter passes its own unit tests and a small
+set of built-in vectors, but it does not yet run the official Ethereum test
+suites, lacks Shanghai/Cancun opcodes such as `PUSH0`, `TLOAD`/`TSTORE` and
+`MCOPY`, and has not been audited. There is no wall-clock benchmark of parallel
+against sequential execution yet, so this README makes no speedup claim; see
+[Performance](#performance).
+
+| | |
+|---|---|
+| **Works** | Interpreter with about 140 opcodes, 256-bit arithmetic, EIP-2929 gas and EIP-3529 refunds, nested calls; precompiles 0x01-0x09; single-threaded Block-STM reference executor on real bytecode; conflict-structure reports; C ABI with Python and Rust bindings (tested in CI on Linux, macOS and Windows) |
+| **In progress** | Conformance against the official Ethereum tests; experimental wave schedulers; JavaScript bindings (not run in CI) |
+| **Planned** | Shanghai/Cancun opcodes (`PUSH0` first), multi-threaded Block-STM scheduler and a reproducible parallel-vs-sequential benchmark, differential fuzzing, independent audit, versioned ABI ([Roadmap](ROADMAP.md)) |
 
 **Token:** none. This project has no token, and none is planned.
 
-[![CI](https://github.com/cryptuon/zig-evm/actions/workflows/ci.yml/badge.svg)](https://github.com/cryptuon/zig-evm/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+## How it works
 
-**[🌐 Site](https://zig-evm.cryptuon.com/) · [📚 Docs](https://docs.cryptuon.com/zig-evm/) · [🗺️ Roadmap](ROADMAP.md) · [🔬 Cryptuon Research](https://github.com/cryptuon)**
+```mermaid
+flowchart TB
+    subgraph Hosts["Embedders"]
+        PY["Python bindings - bindings/python"]
+        RS["Rust bindings - bindings/rust"]
+        JS["JS bindings - bindings/js (experimental)"]
+        CH["C programs - include/zigevm.h"]
+    end
 
-## Why this matters in 2026
+    FFI["C ABI - src/ffi.zig"]
+    BATCH["Batch executor - src/batch_executor.zig"]
+    WAVE["Wave schedulers (experimental) - src/parallel.zig, src/parallel_optimized.zig"]
+
+    subgraph Interp["EVM interpreter: src/main.zig"]
+        OPS["Opcodes - src/opcodes/"]
+        CORE["Stack, memory, call frames - src/stack.zig, src/memory.zig, src/call_frame.zig"]
+        BIG["256-bit integers - src/bigint.zig"]
+        STATE["Account state and storage - Account map in src/main.zig"]
+    end
+
+    PRE["Precompiles 0x01-0x09 - src/precompiles.zig"]
+
+    subgraph STM["Block-STM reference (single-threaded)"]
+        EB["Block runner - src/evm_block.zig"]
+        BS["Scheduler, validation, re-execution - src/block_stm.zig"]
+        MV["Multi-version store - src/mvcc.zig"]
+    end
+
+    REP["Conflict reports - src/parallelism_report.zig, src/trace_report.zig"]
+    MT["Multi-threaded Block-STM (planned)"]
+
+    PY --> FFI
+    RS --> FFI
+    JS --> FFI
+    CH --> FFI
+    FFI --> Interp
+    FFI --> BATCH
+    BATCH --> WAVE
+    BATCH --> Interp
+    WAVE --> Interp
+    OPS -- "CALL to 0x01-0x09" --> PRE
+    EB --> BS
+    BS --> MV
+    EB --> Interp
+    REP --> BS
+    BS -.-> MT
+
+    style MT stroke-dasharray: 5 5
+```
+
+The interpreter (`src/main.zig`) dispatches each opcode to its own file in
+`src/opcodes/` and keeps account balances, code and storage in memory. The
+Block-STM path runs a block of real transactions through a multi-version store,
+validates read/write sets and re-executes on conflict, proving that the
+committed state matches sequential execution. The C ABI exposes single
+execution and batch execution to the language bindings. See
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and
+[`docs/PARALLEL.md`](docs/PARALLEL.md).
+
+## Features
+
+| Feature | Status | Link |
+|---|---|---|
+| Interpreter, about 140 opcodes (arithmetic, bitwise, stack, memory, storage, control flow, logs, Keccak-256) | ✅ works | [`src/opcodes/`](src/opcodes/), [`docs/OPCODES.md`](docs/OPCODES.md) |
+| 256-bit arithmetic with modular and signed operations | ✅ works | [`src/bigint.zig`](src/bigint.zig) |
+| Gas metering: static costs, EIP-2929 warm/cold access, EIP-3529 refunds | ✅ works | [`src/main.zig`](src/main.zig) |
+| Nested calls: CALL, DELEGATECALL, STATICCALL, CREATE, CREATE2 | ✅ works | [`src/call_frame.zig`](src/call_frame.zig) |
+| Precompiles 0x01-0x09 (ecrecover, SHA-256, RIPEMD-160, identity, modexp, BN254 add/mul/pairing, BLAKE2f) | ✅ works | [`src/precompiles.zig`](src/precompiles.zig) |
+| Block-STM reference executor (single-threaded, deterministic) | ✅ works | [`src/block_stm.zig`](src/block_stm.zig), [`src/evm_block.zig`](src/evm_block.zig) |
+| Conflict-structure reports (synthetic blocks and real access traces) | ✅ works | [Performance](#performance) |
+| JSON state-test replay | ✅ works | [`src/state_test.zig`](src/state_test.zig) |
+| C ABI with Python and Rust bindings | ✅ works | [`docs/FFI.md`](docs/FFI.md), [`docs/BINDINGS.md`](docs/BINDINGS.md) |
+| Wave schedulers and FFI batch executor | 🚧 in progress | [`src/parallel_optimized.zig`](src/parallel_optimized.zig), [`src/batch_executor.zig`](src/batch_executor.zig) |
+| JavaScript bindings (`ffi-napi`, not run in CI) | 🚧 in progress | [`bindings/js`](bindings/js) |
+| Official Ethereum execution-spec and state tests | 🚧 in progress | [Limitations](#limitations) |
+| Shanghai/Cancun opcodes (`PUSH0`, `TLOAD`/`TSTORE`, `MCOPY`, blob opcodes), `SELFDESTRUCT` | 📋 planned | [Roadmap](ROADMAP.md) |
+| Multi-threaded Block-STM and a reproducible parallel benchmark | 📋 planned | [Roadmap](ROADMAP.md) |
+
+Bytecode compiled by a recent `solc` uses `PUSH0` and currently fails with
+`UnknownOpcode`.
+
+## Quick start
+
+Prerequisites: **Zig 0.15.2 exactly** (0.14 and earlier, and 0.16 and later, do
+not build). For the bindings: Python 3.8+ (CI uses 3.12), Rust 1.70+, or
+Node.js with a working `ffi-napi` build (experimental).
+
+```bash
+git clone https://github.com/cryptuon/zig-evm.git
+cd zig-evm
+
+zig build test               # unit tests
+zig build engine-test        # Block-STM engine tests
+zig build recording-test     # access recording, EIP-2929, replay, state tests
+zig build compliance         # 27 built-in vectors (not the official ethereum/tests suite)
+
+zig build run -Doptimize=ReleaseFast   # CLI demo
+zig build lib -Doptimize=ReleaseFast   # libzigevm.{a,so} + zigevm.h into zig-out/
+```
+
+Bindings (build the library first with `zig build lib`):
+
+```bash
+cd bindings/rust && cargo test --release   # links ../../zig-out/lib, or set ZIGEVM_LIB_DIR
+pip install -e bindings/python             # ctypes wrapper
+```
+
+These are the commands CI runs ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)).
+
+## Project layout
+
+```
+zig-evm/
+├── src/                 # interpreter (main.zig), opcodes/, bigint, precompiles,
+│                        # Block-STM (block_stm, mvcc, evm_block), schedulers, ffi.zig
+├── include/zigevm.h     # C header for the C ABI
+├── bindings/            # python/ (ctypes), rust/ (safe API), js/ (ffi-napi, experimental)
+├── tests/               # unit tests, imported from test.zig
+├── testdata/            # sample access trace and state test
+├── test_engine.zig      # Block-STM engine tests (repo root so ../src imports work)
+├── test_recording.zig   # access-recording and replay tests
+├── compliance_main.zig  # built-in compliance vectors
+├── docs/                # Markdown docs (architecture, FFI, bindings, parallel)
+└── documentation/       # MkDocs site published at docs.cryptuon.com/zig-evm
+```
+
+## Contributing
+
+Zig EVM is a good place to learn how an EVM and a parallel execution engine
+work from the inside, and most tasks are small and self-contained (one opcode,
+one test, one doc).
+
+- Start with a [good first issue](https://github.com/cryptuon/zig-evm/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22),
+  or an [`agent-ready`](https://github.com/cryptuon/zig-evm/issues?q=is%3Aissue+is%3Aopen+label%3Aagent-ready)
+  issue that names the files involved and lists "Done when" criteria.
+- All open work is on the [roadmap board](https://github.com/orgs/cryptuon/projects/1);
+  questions and ideas go to [Discussions](https://github.com/cryptuon/zig-evm/discussions).
+- Read [`AGENTS.md`](AGENTS.md) (commands, layout, conventions) and
+  [`CONTRIBUTING.md`](CONTRIBUTING.md) (PR flow) before opening a PR.
+- Looking for collaborators or a place to show your work? See the
+  [Cryptuon talent hub](https://github.com/cryptuon/talent).
+
+Cryptuon Research is community-driven, with no company behind it; any mainnet
+deployment or token happens only by community consensus (see the
+[charter](https://github.com/cryptuon/.github/blob/main/CHARTER.md)).
+
+## Contributors
+
+Thanks to everyone who has contributed. Pick an issue labelled [`good first issue`](https://github.com/cryptuon/zig-evm/issues?q=is%3Aopen+label%3A%22good+first+issue%22)
+or browse the [roadmap board](https://github.com/orgs/cryptuon/projects/1) to join them.
+
+[![Contributors](https://contrib.rocks/image?repo=cryptuon/zig-evm)](https://github.com/cryptuon/zig-evm/graphs/contributors)
+
+See the [org-wide contributors wall](https://github.com/cryptuon/.github/blob/main/CONTRIBUTORS.md).
+
+## Reference
+
+### Why parallel execution matters in 2026
 
 Parallel EVM execution moved from research to production over the last year.
 [Monad](https://monad.xyz/) (mainnet since November 2025) and
@@ -55,22 +249,8 @@ hardware and workload; treat this table as directional, not a benchmark.
 Zig EVM aims at the gap between these: an EVM you can link into your own
 system and, once the multi-threaded scheduler lands, run in parallel.
 
-## Features
+### Parallel execution details
 
-### EVM interpreter (in progress)
-- **About 140 opcodes implemented**, including:
-  - Arithmetic, comparison, bitwise, and shift operations
-  - Stack operations (PUSH1-32, DUP1-16, SWAP1-16)
-  - Memory and storage operations (MLOAD, MSTORE, SLOAD, SSTORE)
-  - Control flow (JUMP, JUMPI, CALL, CREATE, RETURN, REVERT)
-  - Logging (LOG0-LOG4)
-  - Cryptographic operations (SHA3/Keccak-256)
-- **256-bit arithmetic** - Full BigInt support with modular operations
-- **Gas metering** - static costs, EIP-2929 warm/cold access, EIP-3529 refunds
-- **Call stack** - Nested execution with CALL, DELEGATECALL, STATICCALL
-- **Not yet implemented:** `PUSH0` (Shanghai), `TLOAD`/`TSTORE`/`MCOPY`/`BLOBHASH`/`BLOBBASEFEE` (Cancun), `SELFDESTRUCT`. Bytecode compiled by a recent `solc` uses `PUSH0` and fails with `UnknownOpcode`.
-
-### Parallel execution (experimental)
 - **Block-STM engine** (`src/block_stm.zig`, `src/mvcc.zig`, `src/evm_block.zig`) - multi-version store, read/write-set validation and re-execution, run against real EVM bytecode. It is a single-threaded, deterministic reference: it proves the committed state matches sequential execution and measures the block's conflict structure, but does not yet run on multiple threads.
 - **Wave schedulers** (`src/parallel.zig`, `src/parallel_optimized.zig`, `src/batch_executor.zig`) - dependency analysis plus thread pools. The two scheduler demos execute each transaction in a fresh, empty EVM, so they exercise scheduling, not real state; `batch_executor.zig` (used by the FFI) shares account state across waves.
 - **Conflict-structure reports** - `zig build parallel-report` and `zig build trace-report -- <file>` compute the achievable speedup bound (transactions / critical path) at account, slot and dynamic read-after-write granularity.
@@ -80,34 +260,9 @@ system and, once the multi-threaded scheduler lands, run in parallel.
 > blocks dominated by shared state (one AMM pair, long single-sender nonce
 > chains) do not. See [Limitations](#limitations).
 
-### Embeddable via FFI
-- **C ABI** - Use from any language with FFI support
-- **Python bindings** - ctypes wrapper
-- **Rust bindings** - Safe Rust API (links the static library; see `bindings/rust/build.rs`)
-- **JavaScript bindings** - experimental `ffi-napi` wrapper, untested in CI
+### Usage examples
 
-## Quick Start
-
-```bash
-# Build and run
-zig build run
-
-# Run tests (CI also runs engine-test and recording-test)
-zig build test
-
-# Run the 27 built-in compliance vectors (not the official ethereum/tests suite)
-zig build compliance
-
-# Build shared library for FFI
-zig build lib
-
-# Run parallel execution demo
-zig build parallel-opt
-```
-
-## Usage Examples
-
-### Zig - Direct Usage
+#### Zig - direct usage
 
 ```zig
 const std = @import("std");
@@ -131,7 +286,7 @@ pub fn main() !void {
 }
 ```
 
-### C - FFI Usage
+#### C - FFI usage
 
 ```c
 #include "zigevm.h"
@@ -150,7 +305,7 @@ int main() {
 }
 ```
 
-### Python
+#### Python
 
 ```python
 from zigevm import EVM
@@ -165,7 +320,7 @@ print(f"Success: {result.success}, Gas used: {result.gas_used}")
 evm.destroy()
 ```
 
-### JavaScript
+#### JavaScript (experimental)
 
 ```javascript
 const { EVM } = require('zigevm');
@@ -180,13 +335,13 @@ console.log(`Success: ${result.success}, Gas used: ${result.gasUsed}`);
 evm.destroy();
 ```
 
-## Performance
+### Performance
 
 There is no reproducible wall-clock benchmark of parallel against sequential
 EVM execution in this repository yet, so we do not publish a speedup figure.
-Earlier versions of this README quoted "5-6x"; that number came from
-hard-coded estimates in the demo programs, not from a measurement, and has
-been withdrawn. Adding a real benchmark is tracked in the issue tracker.
+An earlier speedup figure in this README came from hard-coded estimates in the
+demo programs, not from a measurement, and has been withdrawn. Adding a real
+benchmark is tracked in the issue tracker.
 
 What you can measure today:
 
@@ -198,36 +353,7 @@ What you can measure today:
 - `zig build bench-full -Doptimize=ReleaseFast` times individual opcodes and
   dependency analysis on your machine.
 
-## Project Structure
-
-```
-zig-evm/
-├── src/
-│   ├── main.zig              # Core EVM implementation
-│   ├── bigint.zig            # 256-bit arithmetic
-│   ├── stack.zig             # EVM stack
-│   ├── memory.zig            # EVM memory
-│   ├── call_frame.zig        # Call stack for nested calls
-│   ├── ffi.zig               # C ABI exports
-│   ├── batch_executor.zig    # Parallel batch execution
-│   ├── parallel_optimized.zig # Optimized parallel scheduler
-│   ├── block_stm.zig         # Block-STM reference executor
-│   ├── mvcc.zig              # Multi-version store
-│   └── opcodes/              # one file per opcode
-├── include/
-│   └── zigevm.h              # C header file
-├── bindings/
-│   ├── python/               # Python ctypes bindings
-│   ├── rust/                 # Rust FFI bindings
-│   └── js/                   # Node.js ffi-napi bindings (experimental)
-├── tests/
-│   ├── test_*.zig            # Unit tests
-│   ├── eth_compliance.zig    # Ethereum test infrastructure
-│   └── run_compliance.zig    # Compliance test runner
-└── docs/                     # Documentation
-```
-
-## Build Targets
+### Build targets
 
 | Command | Description |
 |---------|-------------|
@@ -237,36 +363,30 @@ zig-evm/
 | `zig build recording-test` | Run access-recording and replay tests |
 | `zig build compliance` | Run the built-in compliance vectors |
 | `zig build parallel-report` | Conflict-structure report for a synthetic block |
+| `zig build trace-report -- <file>` | Conflict-structure report for a block access trace |
+| `zig build state-test -- <file>` | Replay a JSON state test and check the post-state |
 | `zig build lib` | Build shared/static libraries |
 | `zig build parallel-opt` | Run parallel execution demo |
 | `zig build bench-full` | Run comprehensive benchmark suite |
 | `zig build benchmark` | Dependency-analysis, memory-pool and thread-pool micro-benchmarks |
 | `zig build bench` | Run simple benchmarks |
 
-## Documentation
+### Documentation
 
-### Architecture & API
+Architecture and API:
 - [Architecture Overview](docs/ARCHITECTURE.md) - System design and components
 - [FFI Reference](docs/FFI.md) - Complete C ABI documentation
 - [Language Bindings](docs/BINDINGS.md) - Python, Rust, JavaScript guides
 - [Parallel Execution](docs/PARALLEL.md) - Batch processing guide
-- [Benchmarks](docs/BENCHMARK.md) - Performance numbers and optimization
+- [Benchmarks](docs/BENCHMARK.md) - Benchmark programs and how to run them
 
-### Development
+Development:
 - [Developer Guide](docs/DEVELOPER_GUIDE.md) - Setup and development workflows
 - [EVM Fundamentals](docs/EVM_FUNDAMENTALS.md) - Educational EVM concepts
 - [Opcodes](docs/OPCODES.md) - Implementation status
 - [Contributing](docs/CONTRIBUTING.md) - Contribution guidelines
 
-## Requirements
-
-- Zig 0.15.2 (0.16 and later are not supported yet)
-- For bindings:
-  - Python 3.8+ (Python bindings)
-  - Rust 1.70+ (Rust bindings)
-  - Node.js with a working `ffi-napi` build (JavaScript bindings, experimental)
-
-## Limitations
+### Limitations
 
 Zig EVM is an execution engine under active development. Being honest about
 what it is and isn't:
@@ -292,24 +412,15 @@ For where this is going and what "production" means for an embeddable engine,
 see the [Roadmap](ROADMAP.md) — including the **Cheapest path to production**
 section.
 
-## Contributors
-
-Thanks to everyone who has contributed. Pick an issue labelled [`good first issue`](https://github.com/cryptuon/zig-evm/issues?q=is%3Aopen+label%3A%22good+first+issue%22)
-or browse the [roadmap board](https://github.com/orgs/cryptuon/projects/1) to join them.
-
-[![Contributors](https://contrib.rocks/image?repo=cryptuon/zig-evm)](https://github.com/cryptuon/zig-evm/graphs/contributors)
-
-See the [org-wide contributors wall](https://github.com/cryptuon/.github/blob/main/CONTRIBUTORS.md).
-
-## License
-
-MIT License - see [LICENSE](LICENSE) for details.
-
-## Acknowledgments
+### Acknowledgments
 
 - [Ethereum Yellow Paper](https://ethereum.github.io/yellowpaper/paper.pdf)
 - [EVM Opcodes Reference](https://www.evm.codes/)
 - [Zig Programming Language](https://ziglang.org/)
+
+## License
+
+MIT License - see [LICENSE](LICENSE) for details.
 
 ---
 
@@ -319,4 +430,4 @@ MIT License - see [LICENSE](LICENSE) for details.
 
 **Related projects:** [SolScript](https://solscript.cryptuon.com/) · [Tesseract](https://tesseract.cryptuon.com/) · [EVMORE](https://evmore.cryptuon.com/)
 
-Docs: [docs.cryptuon.com/zig-evm](https://docs.cryptuon.com/zig-evm/) · Contact: [contact@cryptuon.com](mailto:contact@cryptuon.com)
+Docs: [docs.cryptuon.com/zig-evm](https://docs.cryptuon.com/zig-evm/) · Contact: [contact@cryptuon.com](mailto:contact@cryptuon.com) · License: MIT

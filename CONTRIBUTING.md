@@ -72,6 +72,13 @@ add performance figures to the docs without a reproducible benchmark.
 - The Cryptuon-wide guide is at https://github.com/cryptuon/.github/blob/main/CONTRIBUTING.md.
 - Questions are welcome in [Discussions Q&A](https://github.com/cryptuon/zig-evm/discussions/categories/q-a).
 
+## Releasing
+
+Maintainers only. Move the `[Unreleased]` entries in `CHANGELOG.md` under a new `## [X.Y.Z] - YYYY-MM-DD` heading, bump `.version` in `build.zig.zon`, and merge that to `main`.
+Then tag the merge commit `vX.Y.Z` and push the tag (`git tag vX.Y.Z && git push origin vX.Y.Z`).
+The `Release` job in `ci.yml` builds the libraries and creates the GitHub Release with that `CHANGELOG.md` section as its notes, followed by GitHub's generated PR list.
+If the section is missing, the job fails and no release is created.
+
 ## Code of conduct
 
 This project follows the Cryptuon [Code of Conduct](https://github.com/cryptuon/.github/blob/main/CODE_OF_CONDUCT.md).
@@ -85,4 +92,4 @@ Ask in [Discussions Q&A](https://github.com/cryptuon/zig-evm/discussions/categor
 - Architecture or design decisions
 - Whether a feature is planned
 
-Reaching the maintainers privately: **contact@cryptuon.com**. Security reports go through [SECURITY.md](SECURITY.md).
+Reaching the maintainers privately: **contact@cryptuon.com**. Security findings go in public issues with the `security` label by default; see [SECURITY.md](SECURITY.md) for the private option.

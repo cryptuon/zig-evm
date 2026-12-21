@@ -3,6 +3,6 @@ contact_links:
   - name: Questions and help
     url: https://github.com/cryptuon/zig-evm/discussions/categories/q-a
     about: Ask usage questions in Discussions (Q&A) rather than opening an issue.
-  - name: Report a security vulnerability
+  - name: Report a security finding privately
     url: https://github.com/cryptuon/zig-evm/security/advisories/new
-    about: Report vulnerabilities privately. Never open a public issue for a security problem.
+    about: Security findings are public issues with the security label by default (see SECURITY.md). Use this only when a finding must stay private.

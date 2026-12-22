@@ -81,7 +81,7 @@ pub const OptimizedDependencyAnalyzer = struct {
 
             // Write-Write conflicts
             for (access_info.writers.items, 0..) |writer1, i| {
-                for (access_info.writers.items[i + 1..]) |writer2| {
+                for (access_info.writers.items[i + 1 ..]) |writer2| {
                     try self.dependencies.append(self.allocator, Dependency{
                         .from_tx = writer1,
                         .to_tx = writer2,
@@ -774,22 +774,16 @@ fn executeOptimizedTransactionWork(work_item: *WorkItem) void {
     }
 
     // Execute transaction
-    evm.applyTransaction(context.transaction) catch |err| {
-        if (context.use_speculation) {
-            context.scheduler.speculative_executor.rollback(context.tx_id, evm) catch {};
-            // Free the checkpoint now that it has been restored.
-            context.scheduler.speculative_executor.commitCheckpoint(context.tx_id);
-        }
-        result.error_msg = context.scheduler.allocator.dupe(u8, @errorName(err)) catch null;
-    };
-
-    if (result.error_msg == null) {
-        result.success = true;
+    if (evm.executeTransaction(context.transaction)) |ok| {
+        result.success = ok;
         result.gas_used = evm.gas_used;
+    } else |err| {
+        result.error_msg = context.scheduler.allocator.dupe(u8, @errorName(err)) catch null;
+    }
 
-        if (context.use_speculation) {
-            context.scheduler.speculative_executor.commitCheckpoint(context.tx_id);
-        }
+    if (context.use_speculation) {
+        if (!result.success) context.scheduler.speculative_executor.rollback(context.tx_id, evm) catch {};
+        context.scheduler.speculative_executor.commitCheckpoint(context.tx_id);
     }
 
     // Store result and mark as completed under the scheduler's lock.
@@ -840,9 +834,7 @@ pub fn benchmarkOptimizedExecution(allocator: Allocator) !void {
             }
 
             const spec_str = if (config.enable_speculative_execution) "speculative" else "conservative";
-            std.debug.print("  {d} threads ({s}): {d:.2}ms ({d:.0} tx/s)\n", .{
-                config.max_threads, spec_str, execution_time, throughput
-            });
+            std.debug.print("  {d} threads ({s}): {d:.2}ms ({d:.0} tx/s)\n", .{ config.max_threads, spec_str, execution_time, throughput });
         }
     }
 }

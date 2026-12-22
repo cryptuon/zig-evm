@@ -141,3 +141,44 @@ test "eip2929: access methods report cold-then-warm; SSTORE-style touch warms a 
     try testing.expect(try evm.accessAccount(a1)); // cold
     try testing.expect(!(try evm.accessAccount(a1))); // warm
 }
+
+fn contractCall(evm: *EVM, code: []const u8) !main.Transaction {
+    try evm.accounts.put(contract, .{
+        .balance = BigInt.zero(),
+        .nonce = 0,
+        .code = try testing.allocator.dupe(u8, code),
+        .storage = std.AutoHashMap(BigInt, BigInt).init(testing.allocator),
+    });
+    return .{
+        .from = @splat(0xaa),
+        .to = contract,
+        .value = BigInt.zero(),
+        .data = &.{},
+        .gas_limit = 100_000,
+        .gas_price = BigInt.init(1),
+    };
+}
+
+test "eip2929: transaction BALANCE of coinbase and a precompile starts warm" {
+    var evm = try EVM.init(testing.allocator);
+    defer evm.deinit();
+    evm.coinbase = @splat(0xcc);
+    const tx = try contractCall(evm, &.{ op(.COINBASE), op(.BALANCE), op(.PUSH1), 1, op(.BALANCE), op(.STOP) });
+    try testing.expect(try evm.executeTransaction(tx));
+    try testing.expectEqual(21_000 + 2 + 100 + 3 + 100, evm.gas_used);
+}
+
+test "eip2929: transaction access list charges repeated keys and warms slots and addresses" {
+    var evm = try EVM.init(testing.allocator);
+    defer evm.deinit();
+    var tx = try contractCall(evm, &.{ op(.PUSH1), 5, op(.SLOAD), op(.PUSH1), 0xee, op(.BALANCE), op(.STOP) });
+    tx.access_list = &.{
+        .{ .address = contract, .storage_keys = &.{ BigInt.init(5), BigInt.init(5) } },
+        .{ .address = [_]u8{0} ** 19 ++ .{0xee} },
+    };
+    try testing.expect(try evm.executeTransaction(tx));
+    try testing.expectEqual(21_000 + 2 * 2400 + 2 * 1900 + 3 + 100 + 3 + 100, evm.gas_used);
+    tx.access_list = &.{};
+    try testing.expect(try evm.executeTransaction(tx));
+    try testing.expectEqual(21_000 + 3 + 2100 + 3 + 2600, evm.gas_used);
+}

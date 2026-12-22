@@ -16,7 +16,7 @@ const BigInt = main.BigInt;
 /// Represents a dependency between two transactions
 pub const Dependency = struct {
     from_tx: u32, // Transaction ID that must complete first
-    to_tx: u32,   // Transaction ID that depends on the first
+    to_tx: u32, // Transaction ID that depends on the first
     address: [20]u8, // Address that creates the dependency
     conflict_type: ConflictType,
 };
@@ -24,8 +24,8 @@ pub const Dependency = struct {
 /// Types of conflicts that can occur between transactions
 pub const ConflictType = enum {
     write_write, // Both transactions write to same storage
-    balance,     // Balance modification conflicts
-    nonce,       // Nonce conflicts
+    balance, // Balance modification conflicts
+    nonce, // Nonce conflicts
 };
 
 /// Execution result for a single transaction
@@ -450,16 +450,11 @@ fn executeTransactionWork(work_item: *WorkItem) void {
     };
 
     // Apply and execute transaction
-    evm.applyTransaction(context.transaction) catch |err| {
-        result.error_msg = context.scheduler.allocator.dupe(u8, @errorName(err)) catch null;
-    };
-
-    if (result.error_msg == null) {
-        result.success = true;
+    if (evm.executeTransaction(context.transaction)) |ok| {
+        result.success = ok;
         result.gas_used = evm.gas_used;
-
-        // Capture state changes (simplified for now)
-        // In a real implementation, this would track all state modifications
+    } else |err| {
+        result.error_msg = context.scheduler.allocator.dupe(u8, @errorName(err)) catch null;
     }
 
     // Store result and mark as completed. Worker threads run this
@@ -504,8 +499,8 @@ pub const ParallelConfig = struct {
 
 /// Levels of conflict detection granularity
 pub const ConflictDetectionLevel = enum {
-    basic,   // Only address-level conflicts
-    medium,  // Address + storage key conflicts
+    basic, // Only address-level conflicts
+    medium, // Address + storage key conflicts
     precise, // Full state access tracking
 };
 

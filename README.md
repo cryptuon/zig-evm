@@ -371,6 +371,15 @@ What you can measure today:
 | `zig build benchmark` | Dependency-analysis, memory-pool and thread-pool micro-benchmarks |
 | `zig build bench` | Run simple benchmarks |
 
+### Transaction gas
+
+`EVM.executeTransaction` charges for calldata, contract creation and any
+`Transaction.access_list` entries. JSON state tests accept an optional
+`accessList` array of objects with an `address` and a `storageKeys` array.
+The default `evm.transaction_fork` is `.cancun`. Set it to `.prague` for the
+calldata gas floor or `.osaka` for both the floor and the 2²⁴ gas limit cap.
+This setting controls transaction gas and prewarming only.
+
 ### Documentation
 
 Architecture and API:

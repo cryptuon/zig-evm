@@ -94,14 +94,10 @@ fn execute(evm: *EVM) !void {
     if (evm.accounts.getPtr(evm.current_address)) |s| s.nonce += 1;
     try evm.noteWrite(StateKey.nonceOf(evm.current_address));
 
-    // Ensure the new account exists (empty) before its init code runs.
-    if (!evm.accounts.contains(new_address)) {
-        try evm.accounts.put(new_address, .{
-            .balance = BigInt.zero(),
-            .nonce = 0,
-            .code = &[_]u8{},
-            .storage = std.AutoHashMap(BigInt, BigInt).init(evm.allocator),
-        });
+    const marker = evm.journal.items.len;
+    if (!try evm.beginCreation(new_address)) {
+        try evm.stack.push(evm.allocator, BigInt.zero());
+        return;
     }
 
     // Transfer value (journaled; rolls back on revert).
@@ -115,6 +111,7 @@ fn execute(evm: *EVM) !void {
     const call_gas = evm.gas - evm.gas / 64;
     const ok = try evm.runSubContext(init_code, new_address, evm.current_address, value_big, &[_]u8{}, false, call_gas);
     if (!ok) {
+        evm.revertTo(marker);
         try evm.stack.push(evm.allocator, BigInt.zero());
         return;
     }

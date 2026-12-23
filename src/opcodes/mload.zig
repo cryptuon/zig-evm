@@ -16,15 +16,7 @@ pub fn getImpl() struct { code: u8, impl: OpcodeImpl } {
 }
 
 fn execute(evm: *EVM) !void {
-    if (evm.stack.pop()) |offset_bigint| {
-        // Convert BigInt offset to usize (only use least significant word for simplicity)
-        const offset = @as(usize, @intCast(offset_bigint.data[0]));
-
-        // Load 32 bytes from memory and interpret big-endian (matches fromBytes
-        // used elsewhere, and MSTORE's layout).
-        const word_bytes = try evm.memory.loadWord(evm.allocator, offset);
-        var buf: [32]u8 = undefined;
-        @memcpy(&buf, word_bytes[0..32]);
-        try evm.stack.push(evm.allocator, BigInt.fromBytes(buf));
-    } else return error.StackUnderflow;
+    const offset = evm.stack.pop() orelse return error.StackUnderflow;
+    const data = try evm.expandMemory(offset, .init(32), 0);
+    try evm.stack.push(evm.allocator, BigInt.fromBytes(data[0..32].*));
 }

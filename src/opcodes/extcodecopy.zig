@@ -31,37 +31,22 @@ fn execute(evm: *EVM) !void {
     @memcpy(&address, addr_bytes[12..32]);
 
     // EIP-2929 account access (2600 cold / 100 warm) + record the code read.
-    // (Per-word copy cost is not yet modelled — see RESEARCH_PLAN M4.)
     const cold = try evm.accessAccount(address);
     try evm.consumeGas(if (cold) EVM.COLD_ACCOUNT_ACCESS_COST else EVM.WARM_STORAGE_READ_COST);
     try evm.noteRead(StateKey.codeOf(address));
 
-    // Convert sizes
-    if (!size_big.fitsInU64()) return;
-    const size: usize = @intCast(size_big.data[0]);
-    if (size == 0) return;
-
-    if (!dest_offset_big.fitsInU64()) return error.OutOfGas;
-    const dest_offset: usize = @intCast(dest_offset_big.data[0]);
-
+    const dest = try evm.expandMemory(dest_offset_big, size_big, 3);
     // Get external code
     const ext_code: []const u8 = if (evm.accounts.get(address)) |account|
         account.code
     else
         &[_]u8{};
 
-    const code_offset: usize = if (code_offset_big.fitsInU64())
+    const start: usize = if (code_offset_big.fitsInU64())
         @intCast(@min(code_offset_big.data[0], ext_code.len))
     else
         ext_code.len;
-
-    // Expand memory if needed
-    try evm.memory.ensureCapacity(evm.allocator, dest_offset + size);
-
-    // Copy from external code to memory, with zero padding
-    for (0..size) |i| {
-        const src_idx = code_offset + i;
-        const byte: u8 = if (src_idx < ext_code.len) ext_code[src_idx] else 0;
-        try evm.memory.storeByte(evm.allocator, dest_offset + i, byte);
-    }
+    const count = @min(dest.len, ext_code.len - start);
+    @memcpy(dest[0..count], ext_code[start..][0..count]);
+    @memset(dest[count..], 0);
 }

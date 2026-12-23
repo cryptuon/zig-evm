@@ -39,17 +39,11 @@ fn execute(evm: *EVM) !void {
     var target_addr: [20]u8 = undefined;
     @memcpy(&target_addr, addr_bytes[12..32]);
 
-    // Convert sizes
-    if (!args_offset_big.fitsInU64() or !args_size_big.fitsInU64() or
-        !ret_offset_big.fitsInU64() or !ret_size_big.fitsInU64())
-    {
-        try evm.stack.push(evm.allocator, BigInt.zero());
-        return;
-    }
-    const args_offset: usize = @intCast(args_offset_big.data[0]);
-    const args_size: usize = @intCast(args_size_big.data[0]);
-    const ret_offset: usize = @intCast(ret_offset_big.data[0]);
-    const ret_size: usize = @intCast(ret_size_big.data[0]);
+    // Expand both windows before forwarding gas. Keep only the output
+    // indices since expanding the input may relocate memory.
+    const ret_size = (try evm.expandMemory(ret_offset_big, ret_size_big, 0)).len;
+    const ret_offset: usize = if (ret_size == 0) 0 else @intCast(ret_offset_big.data[0]);
+    const calldata = try evm.expandMemory(args_offset_big, args_size_big, 0);
 
     // Calculate gas cost
     var extra_gas: u64 = CALL_BASE_GAS;
@@ -79,7 +73,6 @@ fn execute(evm: *EVM) !void {
 
     // If no code, call succeeds with no execution and empty return data.
     if (target_code.len == 0) {
-        try evm.memory.ensureCapacity(evm.allocator, ret_offset + ret_size);
         if (evm.return_data.len > 0) evm.allocator.free(evm.return_data);
         evm.return_data = &[_]u8{};
         try evm.stack.push(evm.allocator, BigInt.init(1));
@@ -89,9 +82,6 @@ fn execute(evm: *EVM) !void {
     // Read calldata and run the target's code in the CURRENT contract's storage
     // context (CALLCODE): address and storage stay this contract's; value is to
     // self, so no balance moves between accounts.
-    var calldata = try evm.allocator.alloc(u8, args_size);
-    defer evm.allocator.free(calldata);
-    for (0..args_size) |i| calldata[i] = evm.memory.loadByte(args_offset + i);
 
     const gas_requested: u64 = if (gas_big.fitsInU64()) gas_big.data[0] else std.math.maxInt(u64);
     var call_gas = @min(gas_requested, evm.gas - evm.gas / 64);
@@ -99,7 +89,6 @@ fn execute(evm: *EVM) !void {
 
     const ok = try evm.runSubContext(target_code, evm.current_address, evm.current_address, value_big, calldata, evm.call_stack.isStatic(), call_gas);
 
-    try evm.memory.ensureCapacity(evm.allocator, ret_offset + ret_size);
     const ncopy = @min(ret_size, evm.return_data.len);
     for (0..ncopy) |i| try evm.memory.storeByte(evm.allocator, ret_offset + i, evm.return_data[i]);
 

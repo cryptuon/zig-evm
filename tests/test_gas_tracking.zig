@@ -3,6 +3,7 @@
 const std = @import("std");
 const testing = std.testing;
 const EVM = @import("../src/main.zig").EVM;
+const Opcode = @import("../src/main.zig").Opcode;
 const BigInt = @import("../src/main.zig").BigInt;
 
 test "gas tracking: basic gas consumption" {
@@ -241,4 +242,91 @@ test "gas tracking: gas info helper function" {
     try testing.expect(gas_info.used == 3); // ADD(3)
     try testing.expect(gas_info.remaining == 997);
     try testing.expect(gas_info.limit == 1000);
+}
+
+fn expectMemoryGas(op: Opcode, operands: []const u64, expected: u64) !void {
+    var evm = try EVM.init(testing.allocator);
+    defer evm.deinit();
+    evm.setGasLimit(100_000);
+    if (op == .RETURNDATACOPY) evm.return_data = try evm.allocator.dupe(u8, &([_]u8{0} ** 33));
+    // Use the same warm target for every call variant.
+    switch (op) {
+        .CALL, .CALLCODE, .DELEGATECALL, .STATICCALL => _ = try evm.accessAccount(([_]u8{0} ** 19) ++ .{42}),
+        else => {},
+    }
+    var i = operands.len;
+    while (i > 0) {
+        i -= 1;
+        try evm.stack.push(evm.allocator, BigInt.init(operands[i]));
+    }
+    evm.code = &.{@intFromEnum(op)};
+    try evm.execute();
+    errdefer std.debug.print("opcode {s}\n", .{@tagName(op)});
+    try testing.expectEqual(expected, evm.gas_used);
+}
+
+test "memory gas: loads, stores and quadratic expansion" {
+    try expectMemoryGas(.MLOAD, &.{0}, 3 + 3);
+    try expectMemoryGas(.MSTORE, &.{ 1, 42 }, 3 + 6);
+    try expectMemoryGas(.MSTORE8, &.{ 704, 42 }, 3 + 23 * 3 + 1);
+}
+
+test "memory gas: copies charge per started word separately from expansion" {
+    try expectMemoryGas(.CODECOPY, &.{ 32, 0, 33 }, 3 + 6 + 9);
+    try expectMemoryGas(.EXTCODECOPY, &.{ 42, 32, 0, 33 }, 2600 + 6 + 9);
+    try expectMemoryGas(.RETURNDATACOPY, &.{ 32, 0, 33 }, 3 + 6 + 9);
+}
+
+test "memory gas: repeated CALLDATACOPY expands only once" {
+    var evm = try EVM.init(testing.allocator);
+    defer evm.deinit();
+    evm.setGasLimit(27);
+    for ([_]u64{ 33, 0, 32, 33, 0, 32 }) |v| try evm.stack.push(evm.allocator, BigInt.init(v));
+    evm.code = &.{ 0x37, 0x37 };
+    try evm.execute();
+    try testing.expectEqual(@as(u64, 2 * (3 + 6) + 9), evm.gas_used);
+    try testing.expectEqual(@as(usize, 96), evm.memory.size());
+    try testing.expectEqualSlices(u8, &([_]u8{0} ** 96), evm.memory.data.items);
+}
+
+test "memory gas: return, revert, hash and logs" {
+    try expectMemoryGas(.RETURN, &.{ 32, 33 }, 9);
+    try expectMemoryGas(.REVERT, &.{ 32, 33 }, 9);
+    try expectMemoryGas(.SHA3, &.{ 32, 33 }, 30 + 12 + 9);
+    const args = [_]u64{ 32, 1, 1, 2, 3, 4 };
+    for ([_]Opcode{ .LOG0, .LOG1, .LOG2, .LOG3, .LOG4 }, 0..) |op, topics| {
+        try expectMemoryGas(op, args[0 .. 2 + topics], 375 * (1 + topics) + 8 + 6);
+    }
+}
+
+test "memory gas: call windows and creation" {
+    for ([_]Opcode{ .CALL, .CALLCODE, .STATICCALL, .DELEGATECALL }) |op| {
+        const value = op == .CALL or op == .CALLCODE;
+        try expectMemoryGas(op, if (value) &.{ 0, 42, 0, 32, 1, 64, 1 } else &.{ 0, 42, 32, 1, 64, 1 }, 100 + 9);
+        try expectMemoryGas(op, if (value) &.{ 0, 42, 0, 64, 1, 32, 1 } else &.{ 0, 42, 64, 1, 32, 1 }, 100 + 9);
+    }
+    try expectMemoryGas(.CREATE, &.{ 0, 32, 33 }, 32000 + 9);
+    try expectMemoryGas(.CREATE2, &.{ 0, 32, 33, 0 }, 32000 + 12 + 9);
+}
+
+test "memory gas: MSTORE rejects oversized offsets before allocation" {
+    var evm = try EVM.init(testing.allocator);
+    defer evm.deinit();
+    var huge = BigInt.zero();
+    huge.data[1] = 1;
+    for ([_]BigInt{ huge, BigInt.init(std.math.maxInt(u64)), BigInt.init(1 << 60), BigInt.init(1024) }) |offset| {
+        evm.setGasLimit(6);
+        evm.pc = 0;
+        evm.code = &.{0x52};
+        try evm.stack.push(evm.allocator, BigInt.zero());
+        try evm.stack.push(evm.allocator, offset);
+        try testing.expectError(error.OutOfGas, evm.execute());
+        try testing.expectEqual(@as(usize, 0), evm.memory.data.capacity);
+    }
+    try evm.stack.push(evm.allocator, BigInt.zero());
+    try evm.stack.push(evm.allocator, huge);
+    evm.pc = 0;
+    evm.code = &.{0xf3};
+    try evm.execute();
+    try testing.expectEqual(@as(usize, 0), evm.memory.size());
 }

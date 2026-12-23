@@ -40,22 +40,9 @@ fn execute(evm: *EVM) !void {
     const size_big = evm.stack.pop() orelse return error.StackUnderflow;
     const salt_big = evm.stack.pop() orelse return error.StackUnderflow;
 
-    // Convert to usize
-    if (!offset_big.fitsInU64() or !size_big.fitsInU64()) {
-        // Push 0 on failure
-        try evm.stack.push(evm.allocator, BigInt.zero());
-        return;
-    }
-    const offset: usize = @intCast(offset_big.data[0]);
-    const size: usize = @intCast(size_big.data[0]);
+    const init_code = try evm.expandMemory(offset_big, size_big, HASH_WORD_GAS);
 
-    // Convert salt to 32 bytes
     const salt = salt_big.toBytes();
-
-    // Calculate and consume dynamic gas for hashing init_code
-    const word_count = (size + 31) / 32;
-    const hash_gas: u64 = @as(u64, word_count) * HASH_WORD_GAS;
-    try evm.consumeGas(hash_gas);
 
     // Check call depth
     if (evm.call_stack.depth() >= 1024) {
@@ -68,14 +55,6 @@ fn execute(evm: *EVM) !void {
     if (sender_bal.lt(value_big)) {
         try evm.stack.push(evm.allocator, BigInt.zero());
         return;
-    }
-
-    // Read init_code from memory.
-    try evm.memory.ensureCapacity(evm.allocator, offset + size);
-    var init_code = try evm.allocator.alloc(u8, size);
-    defer evm.allocator.free(init_code);
-    for (0..size) |i| {
-        init_code[i] = evm.memory.loadByte(offset + i);
     }
 
     // Deterministic address: keccak256(0xff ++ sender ++ salt ++ keccak256(init_code))[12:]

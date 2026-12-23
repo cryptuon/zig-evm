@@ -48,17 +48,11 @@ fn execute(evm: *EVM) !void {
     var target_addr: [20]u8 = undefined;
     @memcpy(&target_addr, addr_bytes[12..32]);
 
-    // Convert sizes
-    if (!args_offset_big.fitsInU64() or !args_size_big.fitsInU64() or
-        !ret_offset_big.fitsInU64() or !ret_size_big.fitsInU64())
-    {
-        try evm.stack.push(evm.allocator, BigInt.zero());
-        return;
-    }
-    const args_offset: usize = @intCast(args_offset_big.data[0]);
-    const args_size: usize = @intCast(args_size_big.data[0]);
-    const ret_offset: usize = @intCast(ret_offset_big.data[0]);
-    const ret_size: usize = @intCast(ret_size_big.data[0]);
+    // Expand both windows before forwarding gas. Keep only the output
+    // indices since expanding the input may relocate memory.
+    const ret_size = (try evm.expandMemory(ret_offset_big, ret_size_big, 0)).len;
+    const ret_offset: usize = if (ret_size == 0) 0 else @intCast(ret_offset_big.data[0]);
+    const calldata = try evm.expandMemory(args_offset_big, args_size_big, 0);
 
     // EIP-2929 account access (2600 cold / 100 warm) + record the dependency on
     // the target's code, so the call edge appears in the conflict graph.
@@ -87,14 +81,6 @@ fn execute(evm: *EVM) !void {
         return;
     }
 
-    // Read calldata from memory
-    try evm.memory.ensureCapacity(evm.allocator, args_offset + args_size);
-    var calldata = try evm.allocator.alloc(u8, args_size);
-    defer evm.allocator.free(calldata);
-    for (0..args_size) |i| {
-        calldata[i] = evm.memory.loadByte(args_offset + i);
-    }
-
     // Transfer value through the versioned balance helpers: the transfer enters
     // both transactions' read/write sets and is serializable under parallel
     // execution (caller and target balances are 256-bit, so they live in the
@@ -116,7 +102,6 @@ fn execute(evm: *EVM) !void {
         if (precompiles.run(evm.allocator, target_addr, calldata)) |res| {
             defer evm.allocator.free(res.output);
             try evm.consumeGas(res.gas);
-            try evm.memory.ensureCapacity(evm.allocator, ret_offset + ret_size);
             const n = @min(ret_size, res.output.len);
             for (0..n) |i| try evm.memory.storeByte(evm.allocator, ret_offset + i, res.output[i]);
             if (evm.return_data.len > 0) evm.allocator.free(evm.return_data);
@@ -136,7 +121,6 @@ fn execute(evm: *EVM) !void {
 
     // If no code, the call succeeds with no execution and empty return data.
     if (target_code.len == 0) {
-        try evm.memory.ensureCapacity(evm.allocator, ret_offset + ret_size);
         if (evm.return_data.len > 0) evm.allocator.free(evm.return_data);
         evm.return_data = &[_]u8{};
         try evm.stack.push(evm.allocator, BigInt.init(1)); // Success
@@ -154,7 +138,6 @@ fn execute(evm: *EVM) !void {
     const ok = try evm.runSubContext(target_code, target_addr, evm.current_address, value_big, calldata, evm.call_stack.isStatic(), call_gas);
 
     // Copy the sub-call's output into the parent's return memory window.
-    try evm.memory.ensureCapacity(evm.allocator, ret_offset + ret_size);
     const ncopy = @min(ret_size, evm.return_data.len);
     for (0..ncopy) |i| try evm.memory.storeByte(evm.allocator, ret_offset + i, evm.return_data[i]);
 

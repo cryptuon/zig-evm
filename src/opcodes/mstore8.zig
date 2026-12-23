@@ -15,16 +15,8 @@ pub fn getImpl() struct { code: u8, impl: OpcodeImpl } {
 }
 
 fn execute(evm: *EVM) !void {
-    if (evm.stack.pop()) |offset_bigint| {
-        if (evm.stack.pop()) |value_bigint| {
-            // Convert BigInt offset to usize
-            const offset = @as(usize, @intCast(offset_bigint.data[0]));
-
-            // Extract least significant byte from value
-            const byte_value = @as(u8, @truncate(value_bigint.data[0]));
-
-            // Store single byte to memory
-            try evm.memory.storeByte(evm.allocator, offset, byte_value);
-        } else return error.StackUnderflow;
-    } else return error.StackUnderflow;
+    const offset = evm.stack.pop() orelse return error.StackUnderflow;
+    const value = evm.stack.pop() orelse return error.StackUnderflow;
+    const data = try evm.expandMemory(offset, .init(1), 0);
+    data[0] = @truncate(value.data[0]);
 }

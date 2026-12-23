@@ -64,6 +64,7 @@ fn getStr(obj: std.json.ObjectMap, key: []const u8) ?[]const u8 {
 }
 
 pub const Result = struct {
+    gas: u64 = 0,
     checks: usize = 0,
     mismatches: usize = 0,
 };
@@ -75,9 +76,14 @@ pub fn run(allocator: Allocator, json_bytes: []const u8) !Result {
     defer parsed.deinit();
     const root = parsed.value.object;
 
-    var evm = try EVM.init(allocator);
+    const evm = try EVM.init(allocator);
     defer evm.deinit();
 
+    try loadPre(allocator, evm, root);
+    return replay(allocator, evm, root);
+}
+
+fn loadPre(allocator: Allocator, evm: *EVM, root: std.json.ObjectMap) !void {
     // --- load pre-state ---
     if (root.get("pre")) |pre_v| {
         var it = pre_v.object.iterator();
@@ -100,7 +106,10 @@ pub fn run(allocator: Allocator, json_bytes: []const u8) !Result {
             });
         }
     }
+}
 
+fn replay(allocator: Allocator, evm: *EVM, root: std.json.ObjectMap) !Result {
+    var result = Result{};
     // --- run transactions ---
     if (root.get("txs")) |txs_v| {
         for (txs_v.array.items) |tx_v| {
@@ -122,11 +131,11 @@ pub fn run(allocator: Allocator, json_bytes: []const u8) !Result {
                 .gas_price = BigInt.init(1),
             };
             _ = evm.executeTransaction(tx) catch {}; // a failed/reverted tx still leaves committed state
+            result.gas += evm.gas_used;
         }
     }
 
     // --- check post-state ---
-    var result = Result{};
     if (root.get("post")) |post_v| {
         var it = post_v.object.iterator();
         while (it.next()) |entry| {
@@ -168,6 +177,129 @@ pub fn run(allocator: Allocator, json_bytes: []const u8) !Result {
         }
     }
     return result;
+}
+
+const roots = @import("state_test_roots.zig");
+const Indexes = struct { data: usize, gas: usize, value: usize };
+const Post = struct {
+    indexes: Indexes,
+    hash: []const u8,
+    logs: ?[]const u8 = null,
+    expectException: ?[]const u8 = null,
+};
+const OfficialTx = struct {
+    sender: []const u8,
+    to: []const u8,
+    data: []const []const u8,
+    gasLimit: []const []const u8,
+    value: []const []const u8,
+    gasPrice: ?[]const u8 = null,
+    maxFeePerGas: ?[]const u8 = null,
+    maxPriorityFeePerGas: []const u8 = "0",
+};
+
+fn runIndexed(a: Allocator, evm: *EVM, unit: std.json.ObjectMap, idx: Indexes) !?[]const u8 {
+    const tx = try std.json.parseFromValueLeaky(OfficialTx, a, unit.get("transaction") orelse return error.MissingTransaction, .{ .ignore_unknown_fields = true });
+    if (idx.data >= tx.data.len or idx.gas >= tx.gasLimit.len or idx.value >= tx.value.len) return error.InvalidIndexes;
+    evm.base_fee = BigInt.zero();
+    if (unit.get("env")) |env| {
+        const e = env.object;
+        if (getStr(e, "currentCoinbase")) |v| evm.coinbase = try addrFromHex(v);
+        if (getStr(e, "currentNumber")) |v| evm.block_number = try std.fmt.parseInt(u64, strip0x(v), 16);
+        if (getStr(e, "currentTimestamp")) |v| evm.block_timestamp = try std.fmt.parseInt(u64, strip0x(v), 16);
+        if (getStr(e, "currentGasLimit")) |v| evm.block_gas_limit = try std.fmt.parseInt(u64, strip0x(v), 16);
+        if (getStr(e, "currentBaseFee")) |v| evm.base_fee = try bigFromHex(v);
+        if (getStr(e, "currentRandom") orelse getStr(e, "currentDifficulty")) |v| evm.block_difficulty = try bigFromHex(v);
+    }
+    evm.gas_price = try bigFromHex(tx.gasPrice orelse tx.maxFeePerGas orelse "0");
+    if (tx.maxFeePerGas != null) {
+        const price = evm.base_fee.add(try bigFromHex(tx.maxPriorityFeePerGas));
+        if (price.lt(evm.gas_price)) evm.gas_price = price;
+    }
+    _ = evm.executeTransaction(.{
+        .from = try addrFromHex(tx.sender),
+        .to = if (strip0x(tx.to).len == 0) null else try addrFromHex(tx.to),
+        .value = try bigFromHex(tx.value[idx.value]),
+        .data = try bytesFromHex(a, tx.data[idx.data]),
+        .gas_limit = try std.fmt.parseInt(u64, strip0x(tx.gasLimit[idx.gas]), 16),
+        .gas_price = evm.gas_price,
+    }) catch |err| return @errorName(err);
+    return null;
+}
+
+fn outcome(allocator: Allocator, writer: *std.Io.Writer, name: []const u8, fork: []const u8, unit: std.json.ObjectMap, post: ?Post) !bool {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const evm = try EVM.init(a);
+    defer evm.deinit();
+    try loadPre(a, evm, unit);
+    var failure: ?[]const u8 = null;
+    var gas: u64 = 0;
+    if (post) |p| {
+        failure = try runIndexed(a, evm, unit, p.indexes);
+        gas = evm.gas_used;
+    } else {
+        const result = try replay(a, evm, unit);
+        gas = result.gas;
+        if (result.mismatches != 0) failure = "post-state mismatch";
+    }
+    const state = "0x" ++ std.fmt.bytesToHex(try roots.state(a, evm), .lower);
+    const logs = "0x" ++ std.fmt.bytesToHex(try roots.logs(a, evm), .lower);
+    if (post) |p| {
+        if (p.expectException != null) {
+            failure = if (failure == null) "expected transaction exception" else null;
+        } else if (failure == null) {
+            if (!std.ascii.eqlIgnoreCase(p.hash, state)) failure = "state root mismatch";
+            if (p.logs) |expected| {
+                if (!std.ascii.eqlIgnoreCase(expected, logs)) failure = "logs hash mismatch";
+            }
+        }
+    }
+    const idx = if (post) |p| p.indexes else Indexes{ .data = 0, .gas = 0, .value = 0 };
+    try std.json.Stringify.value(.{
+        .name = name,
+        .fork = fork,
+        .pass = failure == null,
+        .stateRoot = state[0..],
+        .gasUsed = gas,
+        .logsHash = logs[0..],
+        .@"error" = failure,
+        .d = idx.data,
+        .g = idx.gas,
+        .v = idx.value,
+    }, .{}, writer);
+    try writer.writeByte('\n');
+    return failure == null;
+}
+
+pub fn writeOutcomes(allocator: Allocator, bytes: []const u8, writer: *std.Io.Writer) !bool {
+    var parsed = try std.json.parseFromSlice(std.json.Value, allocator, bytes, .{});
+    defer parsed.deinit();
+    if (parsed.value != .object) return error.InvalidFixture;
+    const root = parsed.value.object;
+    if (root.contains("txs")) return outcome(allocator, writer, getStr(root, "name") orelse "state-test", getStr(root, "fork") orelse "default", root, null);
+
+    var passed = true;
+    var found = false;
+    var units = root.iterator();
+    while (units.next()) |entry| {
+        if (entry.value_ptr.* != .object) return error.InvalidFixture;
+        const unit = entry.value_ptr.object;
+        const post = unit.get("post") orelse return error.MissingPost;
+        if (post != .object) return error.InvalidPost;
+        var forks = post.object.iterator();
+        while (forks.next()) |fork| {
+            if (fork.value_ptr.* != .array) return error.InvalidPost;
+            for (fork.value_ptr.array.items) |item| {
+                const p = try std.json.parseFromValueLeaky(Post, parsed.arena.allocator(), item, .{ .ignore_unknown_fields = true });
+                if (!try outcome(allocator, writer, entry.key_ptr.*, fork.key_ptr.*, unit, p)) passed = false;
+                found = true;
+            }
+        }
+    }
+    if (!found) return error.NoCases;
+    return passed;
 }
 
 // ============================================================
@@ -213,4 +345,44 @@ const fixture_bad =
 test "state_test: a wrong expectation is reported as a mismatch" {
     const res = try run(testing.allocator, fixture_bad);
     try testing.expectEqual(@as(usize, 1), res.mismatches);
+}
+
+test "JSON outcomes replay each indexed transaction from fresh pre-state" {
+    const input =
+        \\{"transfer":{"pre":{"01":{"balance":"0x10"}},"transaction":{
+        \\"sender":"01","to":"02","gasLimit":["0x7530"],"data":["0x"],"value":["0x01","0x02"]},
+        \\"post":{"Cancun":[{"indexes":{"data":0,"gas":0,"value":1},"hash":"0x00"},
+        \\{"indexes":{"data":0,"gas":0,"value":0},"hash":"0x00"}]}}}
+    ;
+    var output = std.Io.Writer.Allocating.init(testing.allocator);
+    defer output.deinit();
+    try testing.expect(!try writeOutcomes(testing.allocator, input, &output.writer));
+    var lines = std.mem.tokenizeScalar(u8, output.written(), '\n');
+    const first = try std.json.parseFromSlice(std.json.Value, testing.allocator, lines.next().?, .{});
+    defer first.deinit();
+    const row = first.value.object;
+    try testing.expectEqualStrings("transfer", getStr(row, "name").?);
+    try testing.expectEqualStrings("Cancun", getStr(row, "fork").?);
+    try testing.expectEqual(21000, row.get("gasUsed").?.integer);
+    try testing.expectEqualStrings("0x1dcc4de8dec75d7aab85b567b6ccd41ad312451b948a7413f0a142fd40d49347", getStr(row, "logsHash").?);
+    try testing.expect(!row.get("pass").?.bool);
+    try testing.expect(std.mem.indexOf(u8, lines.next().?, getStr(row, "stateRoot").?) == null);
+    try testing.expect(lines.next() == null);
+}
+
+// Reference commitments from revme v120 for SSTORE(0, 1) followed by LOG1.
+test "state_test: JSON commitments match revme for nonempty storage and logs" {
+    const input =
+        \\{"example":{"pre":{
+        \\"1000000000000000000000000000000000000000":{"balance":"0x1f4","code":"0x6001600055600160006000a100"},
+        \\"a94f5374fce5edbc8e2a8697c15331677e6ebf0b":{"balance":"0x3635c9adc5dea00000"}},
+        \\"transaction":{"sender":"a94f5374fce5edbc8e2a8697c15331677e6ebf0b",
+        \\"to":"1000000000000000000000000000000000000000","gasLimit":["0x5f5e100"],"data":["0x"],"value":["0x00"]},
+        \\"post":{"Cancun":[{"indexes":{"data":0,"gas":0,"value":0},
+        \\"hash":"0x78245756b9185607e93c3857f62bc8b76ba9fb78a39dce2d45f6ab48aaca7f51",
+        \\"logs":"0x0b15e23803e6376253d770434f613541d0181706ad59d534cb7d02cc94bc7a6a"}]}}}
+    ;
+    var output = std.Io.Writer.Allocating.init(testing.allocator);
+    defer output.deinit();
+    try testing.expect(try writeOutcomes(testing.allocator, input, &output.writer));
 }

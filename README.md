@@ -134,6 +134,12 @@ execution and batch execution to the language bindings. See
 | Shanghai/Cancun opcodes (`PUSH0`, `TLOAD`/`TSTORE`, `MCOPY`, blob opcodes), `SELFDESTRUCT` | 📋 planned | [Roadmap](ROADMAP.md) |
 | Multi-threaded Block-STM and a reproducible parallel benchmark | 📋 planned | [Roadmap](ROADMAP.md) |
 
+`CREATE`, `CREATE2` and creation transactions charge 2 gas per started 32-byte
+word of init code (up to 49,152 bytes) and 200 gas per deployed byte. Runtime
+code may contain at most 24,576 bytes and cannot start with `0xEF`. New
+contracts start with nonce 1. Existing code or a nonzero nonce at the target
+address prevents creation.
+
 Bytecode compiled by a recent `solc` uses `PUSH0` and currently fails with
 `UnknownOpcode`.
 

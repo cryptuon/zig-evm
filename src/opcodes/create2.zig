@@ -3,13 +3,10 @@
 // Stack: value, offset, size, salt -> address
 // Deploys using keccak256(0xff ++ sender ++ salt ++ keccak256(init_code))
 
-const std = @import("std");
 const EVM = @import("../main.zig").EVM;
 const OpcodeImpl = @import("../main.zig").OpcodeImpl;
 const Opcode = @import("../main.zig").Opcode;
 const BigInt = @import("../main.zig").BigInt;
-const Account = @import("../main.zig").Account;
-const StateKey = @import("../main.zig").StateKey;
 const crypto = @import("../crypto.zig");
 
 // Gas costs for CREATE2
@@ -40,22 +37,14 @@ fn execute(evm: *EVM) !void {
     const size_big = evm.stack.pop() orelse return error.StackUnderflow;
     const salt_big = evm.stack.pop() orelse return error.StackUnderflow;
 
-    // Convert to usize
-    if (!offset_big.fitsInU64() or !size_big.fitsInU64()) {
-        // Push 0 on failure
+    if (!size_big.fitsInU64()) return error.OutOfGas;
+    try evm.chargeInitCode(size_big.data[0], HASH_WORD_GAS);
+    if (!offset_big.fitsInU64()) {
         try evm.stack.push(evm.allocator, BigInt.zero());
         return;
     }
     const offset: usize = @intCast(offset_big.data[0]);
     const size: usize = @intCast(size_big.data[0]);
-
-    // Convert salt to 32 bytes
-    const salt = salt_big.toBytes();
-
-    // Calculate and consume dynamic gas for hashing init_code
-    const word_count = (size + 31) / 32;
-    const hash_gas: u64 = @as(u64, word_count) * HASH_WORD_GAS;
-    try evm.consumeGas(hash_gas);
 
     // Check call depth
     if (evm.call_stack.depth() >= 1024) {
@@ -78,52 +67,13 @@ fn execute(evm: *EVM) !void {
         init_code[i] = evm.memory.loadByte(offset + i);
     }
 
-    // Deterministic address: keccak256(0xff ++ sender ++ salt ++ keccak256(init_code))[12:]
-    const new_address = crypto.create2Address(evm.current_address, salt, init_code);
-
-    // Address collision: an account already deployed there fails the create.
-    if (evm.accounts.get(new_address)) |existing| {
-        if (existing.code.len > 0 or existing.nonce > 0) {
-            try evm.stack.push(evm.allocator, BigInt.zero());
-            return;
-        }
-    }
-
-    // Bump sender nonce (recorded).
-    try evm.noteRead(StateKey.nonceOf(evm.current_address));
-    if (evm.accounts.getPtr(evm.current_address)) |s| s.nonce += 1;
-    try evm.noteWrite(StateKey.nonceOf(evm.current_address));
-
-    // Ensure the new account exists (empty) before its init code runs.
-    if (!evm.accounts.contains(new_address)) {
-        try evm.accounts.put(new_address, .{
-            .balance = BigInt.zero(),
-            .nonce = 0,
-            .code = &[_]u8{},
-            .storage = std.AutoHashMap(BigInt, BigInt).init(evm.allocator),
-        });
-    }
-
-    // Transfer value (journaled; rolls back on revert).
-    if (!value_big.isZero()) {
-        try evm.storeBalance(evm.current_address, sender_bal.sub(value_big));
-        const nb = try evm.loadBalance(new_address);
-        try evm.storeBalance(new_address, nb.add(value_big));
-    }
-
-    // Execute init code; its RETURN data becomes the deployed code.
-    const call_gas = evm.gas - evm.gas / 64;
-    const ok = try evm.runSubContext(init_code, new_address, evm.current_address, value_big, &[_]u8{}, false, call_gas);
+    _ = try evm.bumpNonce(evm.current_address);
+    const new_address = crypto.create2Address(evm.current_address, salt_big.toBytes(), init_code);
+    const ok = try evm.createContract(new_address, init_code, value_big, sender_bal, evm.gas / 64);
     if (!ok) {
         try evm.stack.push(evm.allocator, BigInt.zero());
         return;
     }
-
-    if (evm.accounts.getPtr(new_address)) |acct| {
-        if (acct.code.len > 0) evm.allocator.free(acct.code);
-        acct.code = try evm.allocator.dupe(u8, evm.return_data);
-    }
-    try evm.noteWrite(StateKey.codeOf(new_address));
 
     // Push new address to stack
     var addr_bytes: [32]u8 = [_]u8{0} ** 32;

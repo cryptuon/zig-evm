@@ -23,27 +23,10 @@ fn execute(evm: *EVM) !void {
     const data_offset_big = evm.stack.pop() orelse return error.StackUnderflow;
     const size_big = evm.stack.pop() orelse return error.StackUnderflow;
 
-    // Convert to usize with bounds checking
-    if (!size_big.fitsInU64()) return error.OutOfGas;
-    const size: usize = @intCast(size_big.data[0]);
-    if (size == 0) return; // Nothing to copy
-
-    if (!dest_offset_big.fitsInU64()) return error.OutOfGas;
-    const dest_offset: usize = @intCast(dest_offset_big.data[0]);
-
-    if (!data_offset_big.fitsInU64()) return error.OutOfGas;
-    const data_offset: usize = @intCast(data_offset_big.data[0]);
-
-    // Check bounds on return data
-    if (data_offset + size > evm.return_data.len) {
+    const dest = try evm.expandMemory(dest_offset_big, size_big, 3);
+    if (!data_offset_big.fitsInU64() or data_offset_big.data[0] > evm.return_data.len)
         return error.ReturnDataOutOfBounds;
-    }
-
-    // Expand memory if needed
-    try evm.memory.ensureCapacity(evm.allocator, dest_offset + size);
-
-    // Copy from return data to memory
-    for (0..size) |i| {
-        try evm.memory.storeByte(evm.allocator, dest_offset + i, evm.return_data[data_offset + i]);
-    }
+    const start: usize = @intCast(data_offset_big.data[0]);
+    if (dest.len > evm.return_data.len - start) return error.ReturnDataOutOfBounds;
+    @memcpy(dest, evm.return_data[start..][0..dest.len]);
 }

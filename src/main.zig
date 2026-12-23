@@ -485,28 +485,25 @@ pub const EVM = struct {
             .SHA3 => 30, // Base cost, additional cost per word
 
             // Environmental operations
-            .ADDRESS, .ORIGIN, .CALLER, .GASPRICE, .TIMESTAMP, .NUMBER,
-            .DIFFICULTY, .GASLIMIT, .CHAINID, .BASEFEE => 2,
+            .ADDRESS, .ORIGIN, .CALLER, .GASPRICE, .TIMESTAMP, .NUMBER, .DIFFICULTY, .GASLIMIT, .CHAINID, .BASEFEE => 2,
             .BALANCE => 0, // EIP-2929 cold/warm cost charged in-opcode
             .EXTCODESIZE, .EXTCODEHASH, .EXTCODECOPY => 0, // EIP-2929 account access charged in-opcode
             .SELFBALANCE => 5,
 
             // Stack operations
             .POP => 2,
-            .PUSH1, .PUSH2, .PUSH3, .PUSH4, .PUSH5, .PUSH6, .PUSH7, .PUSH8,
-            .PUSH9, .PUSH10, .PUSH11, .PUSH12, .PUSH13, .PUSH14, .PUSH15, .PUSH16,
-            .PUSH17, .PUSH18, .PUSH19, .PUSH20, .PUSH21, .PUSH22, .PUSH23, .PUSH24,
-            .PUSH25, .PUSH26, .PUSH27, .PUSH28, .PUSH29, .PUSH30, .PUSH31, .PUSH32 => 3,
+            .PUSH1, .PUSH2, .PUSH3, .PUSH4, .PUSH5, .PUSH6, .PUSH7, .PUSH8, .PUSH9, .PUSH10, .PUSH11, .PUSH12, .PUSH13, .PUSH14, .PUSH15, .PUSH16, .PUSH17, .PUSH18, .PUSH19, .PUSH20, .PUSH21, .PUSH22, .PUSH23, .PUSH24, .PUSH25, .PUSH26, .PUSH27, .PUSH28, .PUSH29, .PUSH30, .PUSH31, .PUSH32 => 3,
 
-            .DUP1, .DUP2, .DUP3, .DUP4, .DUP5, .DUP6, .DUP7, .DUP8,
-            .DUP9, .DUP10, .DUP11, .DUP12, .DUP13, .DUP14, .DUP15, .DUP16 => 3,
+            .DUP1, .DUP2, .DUP3, .DUP4, .DUP5, .DUP6, .DUP7, .DUP8, .DUP9, .DUP10, .DUP11, .DUP12, .DUP13, .DUP14, .DUP15, .DUP16 => 3,
 
-            .SWAP1, .SWAP2, .SWAP3, .SWAP4, .SWAP5, .SWAP6, .SWAP7, .SWAP8,
-            .SWAP9, .SWAP10, .SWAP11, .SWAP12, .SWAP13, .SWAP14, .SWAP15, .SWAP16 => 3,
+            .SWAP1, .SWAP2, .SWAP3, .SWAP4, .SWAP5, .SWAP6, .SWAP7, .SWAP8, .SWAP9, .SWAP10, .SWAP11, .SWAP12, .SWAP13, .SWAP14, .SWAP15, .SWAP16 => 3,
 
             // Memory operations
             .MLOAD, .MSTORE, .MSTORE8 => 3,
             .MSIZE => 2,
+            .RETURN, .REVERT => 0,
+            // These handlers charge their own base gas.
+            .LOG0, .LOG1, .LOG2, .LOG3, .LOG4, .CREATE, .CREATE2, .CALL, .CALLCODE, .DELEGATECALL, .STATICCALL => 0,
 
             // Storage operations
             .SLOAD => 0, // EIP-2929 cold/warm cost charged in-opcode
@@ -522,6 +519,28 @@ pub const EVM = struct {
             // Other operations with default costs
             else => 3,
         };
+    }
+
+    fn memoryCost(words: u128) u128 {
+        return 3 * words + words * words / 512;
+    }
+
+    /// Charge growth and any per-word work before allocating. The returned
+    /// window is valid until the next expansion of this frame's memory.
+    pub fn expandMemory(self: *EVM, offset: BigInt, size: BigInt, gas_per_word: u64) ![]u8 {
+        if (size.isZero()) return self.memory.data.items[0..0];
+        if (!offset.fitsInU64() or !size.fitsInU64()) return error.OutOfGas;
+        const end = std.math.add(u64, offset.data[0], size.data[0]) catch return error.OutOfGas;
+
+        // Widen before rounding and squaring, even for an end near maxInt(u64).
+        const words = (@as(u128, end) + 31) / 32;
+        const old_words = (@as(u128, self.memory.size()) + 31) / 32;
+        const growth = memoryCost(words) -| memoryCost(old_words);
+        const work = ((@as(u128, size.data[0]) + 31) / 32) * gas_per_word;
+        const bytes = std.math.cast(usize, words * 32) orelse return error.OutOfGas;
+        try self.consumeGas(std.math.cast(u64, growth + work) orelse return error.OutOfGas);
+        self.memory.ensureCapacity(self.allocator, bytes) catch return error.OutOfGas;
+        return self.memory.data.items[@intCast(offset.data[0])..@intCast(end)];
     }
 
     pub fn consumeGas(self: *EVM, amount: u64) !void {
@@ -1360,11 +1379,11 @@ pub fn main() !void {
     const bytecode = &[_]u8{ 0x60, 0x03, 0x60, 0x04, 0x01, 0x60, 0x02, 0x02, 0x00 }; // PUSH1 3, PUSH1 4, ADD, PUSH1 2, MUL, STOP
     evm.code = bytecode;
     evm.pc = 0;
-    
+
     try evm.execute();
 
     std.debug.print("Execution completed successfully\n", .{});
-    
+
     // Print the result of our computation
     if (evm.stack.pop()) |result| {
         std.debug.print("Result: {d}\n", .{result.data[0]});

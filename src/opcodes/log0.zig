@@ -33,30 +33,12 @@ fn execute(evm: *EVM) !void {
     const offset_big = evm.stack.pop() orelse return error.StackUnderflow;
     const size_big = evm.stack.pop() orelse return error.StackUnderflow;
 
-    // Convert to usize
-    if (!offset_big.fitsInU64() or !size_big.fitsInU64()) {
-        return error.OutOfGas;
-    }
-    const offset: usize = @intCast(offset_big.data[0]);
-    const size: usize = @intCast(size_big.data[0]);
-
-    // Calculate gas cost
-    const data_gas: u64 = @as(u64, size) * LOG_DATA_GAS;
+    const data = try evm.expandMemory(offset_big, size_big, 0);
+    const data_gas: u64 = @as(u64, data.len) * LOG_DATA_GAS;
     try evm.consumeGas(LOG_BASE_GAS + data_gas);
 
-    // Ensure memory capacity
-    try evm.memory.ensureCapacity(evm.allocator, offset + size);
-
-    // Read data from memory
-    var data = try evm.allocator.alloc(u8, size);
-    for (0..size) |i| {
-        data[i] = evm.memory.loadByte(offset + i);
-    }
-
-    // Create log entry
     var log = Log.init(evm.allocator, evm.current_address);
     try log.setData(evm.allocator, data);
-    evm.allocator.free(data);
 
     // Add to logs
     try evm.logs.append(log);

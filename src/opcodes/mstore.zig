@@ -15,12 +15,8 @@ pub fn getImpl() struct { code: u8, impl: OpcodeImpl } {
 }
 
 fn execute(evm: *EVM) !void {
-    if (evm.stack.pop()) |offset_bigint| {
-        if (evm.stack.pop()) |value_bigint| {
-            const offset = @as(usize, @intCast(offset_bigint.data[0]));
-            // Canonical big-endian 32-byte word (matches toBytes used elsewhere).
-            const word_bytes = value_bigint.toBytes();
-            try evm.memory.store(evm.allocator, offset, &word_bytes);
-        } else return error.StackUnderflow;
-    } else return error.StackUnderflow;
+    const offset = evm.stack.pop() orelse return error.StackUnderflow;
+    const value = evm.stack.pop() orelse return error.StackUnderflow;
+    const data = try evm.expandMemory(offset, .init(32), 0);
+    @memcpy(data, &value.toBytes());
 }

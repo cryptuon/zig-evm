@@ -185,24 +185,14 @@ Only 2 opcodes are defined but not fully implemented:
 
 ## Gas Costs
 
-All opcodes include Ethereum-compliant gas costs defined in `src/main.zig`:
+The interpreter charges the static cost from `EVM.getGasCost` in `src/main.zig`.
+Opcode handlers charge dynamic costs, including account access and memory growth.
 
-```zig
-pub fn getGasCost(opcode: Opcode) u64 {
-    return switch (opcode) {
-        .STOP => 0,
-        .ADD, .SUB => 3,
-        .MUL, .DIV, .MOD => 5,
-        .EXP => 10, // + dynamic cost
-        .SLOAD => 800, // cold access
-        .SSTORE => 20000, // new value
-        .CALL => 700, // + memory + value
-        .CREATE => 32000,
-        .LOG0 => 375,
-        // ... etc
-    };
-}
-```
+Memory grows in zero-filled 32-byte words. For `w` words the cumulative cost is
+`3 * w + floor(w * w / 512)`. Each access pays only the increase in this cost.
+A zero-length range never expands memory, regardless of its offset.
+`CALLDATACOPY`, `CODECOPY`, `EXTCODECOPY` and `RETURNDATACOPY` also pay
+3 gas per started word copied, even when the destination already fits.
 
 ## File Structure
 

@@ -12,10 +12,9 @@ fn execute(evm: *main.EVM) !void {
     const key = main.StateKey.storageOf(evm.current_address, slot);
     try evm.journal.ensureUnusedCapacity(evm.allocator, 1);
     const entry = try evm.transient.getOrPut(key);
-    evm.journal.appendAssumeCapacity(.{
+    evm.journal.appendAssumeCapacity(.{ .transient = .{
         .key = key,
         .old = if (entry.found_existing) entry.value_ptr.* else main.BigInt.zero(),
-        .transient = true,
-    });
+    } });
     entry.value_ptr.* = value;
 }

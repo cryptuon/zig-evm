@@ -12,8 +12,17 @@ pub fn main() !void {
 
     const args = try std.process.argsAlloc(alloc);
     defer std.process.argsFree(alloc, args);
+    if (args.len >= 2 and std.mem.eql(u8, args[1], "--bench")) {
+        if (args.len != 4) return error.ExpectedCountAndPath;
+        const count = try std.fmt.parseUnsigned(usize, args[2], 10);
+        if (count == 0) return error.InvalidCount;
+        const samples = try alloc.alloc(u64, count);
+        defer alloc.free(samples);
+        if (try benchPath(alloc, args[3], samples)) std.process.exit(1);
+        return;
+    }
     if (args.len < 2) {
-        std.debug.print("usage: state-test <state_test.json>\n", .{});
+        std.debug.print("usage: state-test [--bench N] <file.json|directory>\n", .{});
         return;
     }
 
@@ -25,4 +34,36 @@ pub fn main() !void {
     const res = try state_test.run(alloc, bytes);
     std.debug.print("{s}: {d} checks, {d} mismatches\n", .{ args[1], res.checks, res.mismatches });
     if (res.mismatches > 0) std.process.exit(1);
+}
+
+fn benchPath(alloc: std.mem.Allocator, path: []const u8, samples: []u64) !bool {
+    if ((try std.fs.cwd().statFile(path)).kind != .directory) {
+        return benchFile(alloc, path, samples);
+    }
+    var dir = try std.fs.cwd().openDir(path, .{ .iterate = true });
+    defer dir.close();
+    var walker = try dir.walk(alloc);
+    defer walker.deinit();
+    var failed = false;
+    var files: usize = 0;
+    while (try walker.next()) |entry| {
+        if (entry.kind != .file or !std.mem.endsWith(u8, entry.basename, ".json")) continue;
+        const full = try std.fs.path.join(alloc, &.{ path, entry.path });
+        defer alloc.free(full);
+        files += 1;
+        const bad = benchFile(alloc, full, samples) catch |err| {
+            std.debug.print("{s}: error {s}\n", .{ full, @errorName(err) });
+            failed = true;
+            continue;
+        };
+        failed = failed or bad;
+    }
+    if (files == 0) return error.NoFixtures;
+    return failed;
+}
+
+fn benchFile(alloc: std.mem.Allocator, path: []const u8, samples: []u64) !bool {
+    const bytes = try std.fs.cwd().readFileAlloc(alloc, path, 256 * 1024 * 1024);
+    defer alloc.free(bytes);
+    return state_test.benchFile(alloc, path, bytes, samples);
 }

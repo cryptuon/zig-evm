@@ -41,7 +41,7 @@ rather than a new network.
 
 **Research prototype.** The interpreter passes its own unit tests and a small
 set of built-in vectors, but it does not yet run the official Ethereum test
-suites, lacks Shanghai/Cancun opcodes such as `PUSH0`, `TLOAD`/`TSTORE` and
+suites, lacks Shanghai/Cancun opcodes such as `PUSH0` and
 `MCOPY`, and has not been audited. There is no wall-clock benchmark of parallel
 against sequential execution yet, so this README makes no speedup claim; see
 [Performance](#performance).
@@ -131,7 +131,7 @@ execution and batch execution to the language bindings. See
 | Wave schedulers and FFI batch executor | 🚧 in progress | [`src/parallel_optimized.zig`](src/parallel_optimized.zig), [`src/batch_executor.zig`](src/batch_executor.zig) |
 | JavaScript bindings (`ffi-napi`, not run in CI) | 🚧 in progress | [`bindings/js`](bindings/js) |
 | Official Ethereum execution-spec and state tests | 🚧 in progress | [Limitations](#limitations) |
-| Shanghai/Cancun opcodes (`PUSH0`, `TLOAD`/`TSTORE`, `MCOPY`, blob opcodes), `SELFDESTRUCT` | 📋 planned | [Roadmap](ROADMAP.md) |
+| Shanghai/Cancun opcodes (`PUSH0`, `MCOPY`, blob opcodes), `SELFDESTRUCT` | 📋 planned | [Roadmap](ROADMAP.md) |
 | Multi-threaded Block-STM and a reproducible parallel benchmark | 📋 planned | [Roadmap](ROADMAP.md) |
 
 Bytecode compiled by a recent `solc` uses `PUSH0` and currently fails with
@@ -405,8 +405,9 @@ what it is and isn't:
   against shared state. Any speedup depends on the block's conflict
   structure; use `parallel-report` / `trace-report` to see the bound for your
   workload.
-- **Fork coverage.** Shanghai and Cancun opcodes (`PUSH0`, `TLOAD`/`TSTORE`,
-  `MCOPY`, blob opcodes) and `SELFDESTRUCT` are not implemented.
+- **Fork coverage.** Cancun's `TLOAD` and `TSTORE` provide per-contract storage
+  that resets each transaction. `PUSH0`, `MCOPY`, blob opcodes and `SELFDESTRUCT`
+  are not implemented.
 - **Batch-level constraints.** Cross-transaction `CALL`s within the same batch,
   `CREATE`/`CREATE2` address dependencies, and block-level operations have
   restrictions — see the [Limitations section of `docs/PARALLEL.md`](docs/PARALLEL.md#limitations).

@@ -80,6 +80,8 @@ pub const Opcode = enum(u8) {
     MSIZE = 0x59,
     GAS = 0x5a,
     JUMPDEST = 0x5b,
+    TLOAD = 0x5c,
+    TSTORE = 0x5d,
     PUSH1 = 0x60,
     PUSH2 = 0x61,
     PUSH3 = 0x62,
@@ -312,6 +314,9 @@ pub const EVM = struct {
     warm_accounts: std.AutoHashMap([20]u8, void),
     warm_slots: StateKeyHashMap(void),
 
+    // EIP-1153: local to this transaction, never shared with the state view.
+    transient: StateKeyHashMap(BigInt),
+
     // EIP-2200: the value each storage slot held at the start of the current
     // transaction (captured on first SSTORE), needed to price net changes; and
     // the EIP-3529 gas-refund accumulator (applied, capped, at tx end).
@@ -323,7 +328,7 @@ pub const EVM = struct {
     // journal length on entry and unwinds back to it on revert.
     journal: std.ArrayListUnmanaged(JournalEntry),
 
-    pub const JournalEntry = struct { key: StateKey, old: BigInt };
+    pub const JournalEntry = struct { key: StateKey, old: BigInt, transient: bool = false };
 
     pub fn init(allocator: Allocator) !*EVM {
         var evm = try allocator.create(EVM);
@@ -364,6 +369,7 @@ pub const EVM = struct {
             .view = null,
             .warm_accounts = std.AutoHashMap([20]u8, void).init(allocator),
             .warm_slots = StateKeyHashMap(void).init(allocator),
+            .transient = StateKeyHashMap(BigInt).init(allocator),
             .original_values = StateKeyHashMap(BigInt).init(allocator),
             .gas_refund = 0,
             .journal = .{},
@@ -398,6 +404,7 @@ pub const EVM = struct {
         // pre-warmed (as the tx target would be); its storage slots start cold.
         self.warm_accounts.clearRetainingCapacity();
         self.warm_slots.clearRetainingCapacity();
+        self.transient.clearRetainingCapacity();
         self.original_values.clearRetainingCapacity();
         self.gas_refund = 0;
         self.journal.clearRetainingCapacity();
@@ -454,7 +461,11 @@ pub const EVM = struct {
         while (i > marker) {
             i -= 1;
             const e = self.journal.items[i];
-            self.restoreState(e.key, e.old);
+            if (e.transient) {
+                if (self.transient.getPtr(e.key)) |value| value.* = e.old;
+            } else {
+                self.restoreState(e.key, e.old);
+            }
         }
         self.journal.shrinkRetainingCapacity(marker);
     }
@@ -530,6 +541,7 @@ pub const EVM = struct {
             .PC => 2,
             .GAS => 2,
             .JUMPDEST => 1,
+            .TLOAD, .TSTORE => 100,
 
             // Other operations with default costs
             else => 3,
@@ -573,6 +585,7 @@ pub const EVM = struct {
         self.call_stack.deinit();
         self.warm_accounts.deinit();
         self.warm_slots.deinit();
+        self.transient.deinit();
         self.original_values.deinit();
         self.journal.deinit(self.allocator);
         // return_data, when non-empty, is an allocator-owned buffer (RETURN /
@@ -935,6 +948,12 @@ pub const EVM = struct {
         const sstore_impl = @import("opcodes/sstore.zig").getImpl();
         try self.opcodes.put(@enumFromInt(sstore_impl.code), sstore_impl.impl);
 
+        const tload_impl = @import("opcodes/tload.zig").getImpl();
+        try self.opcodes.put(@enumFromInt(tload_impl.code), tload_impl.impl);
+
+        const tstore_impl = @import("opcodes/tstore.zig").getImpl();
+        try self.opcodes.put(@enumFromInt(tstore_impl.code), tstore_impl.impl);
+
         // Calldata opcodes
         const calldataload_impl = @import("opcodes/calldataload.zig").getImpl();
         try self.opcodes.put(@enumFromInt(calldataload_impl.code), calldataload_impl.impl);
@@ -1033,6 +1052,10 @@ pub const EVM = struct {
     }
 
     pub fn execute(self: *EVM) !void {
+        // Direct execution (including the C API) may reuse the same EVM.
+        // Nested frames share transient storage until the transaction ends.
+        defer if (self.call_stack.depth() == 0) self.transient.clearRetainingCapacity();
+
         // Reset execution flags
         self.stop_execution = false;
         self.execution_reverted = false;
@@ -1060,6 +1083,7 @@ pub const EVM = struct {
     /// succeeded. This is the entry point a block replay harness drives.
     pub fn executeTransaction(self: *EVM, tx: Transaction) !bool {
         self.resetForExecution(&[_]u8{}, tx.from, tx.gas_limit);
+        defer self.transient.clearRetainingCapacity();
         self.origin_address = tx.from;
         self.caller_address = tx.from;
         self.call_value = tx.value;
@@ -1255,8 +1279,7 @@ pub const EVM = struct {
     /// the sub-call succeeded (false on revert or error). On return,
     /// `self.return_data` holds the sub-call's output.
     ///
-    /// State changes are NOT yet journaled, so a reverted sub-call's writes are
-    /// not rolled back — a known limitation tracked for the E1 milestone.
+    /// Failed frames roll back journaled writes, including transient storage.
     pub fn runSubContext(
         self: *EVM,
         code: []const u8,

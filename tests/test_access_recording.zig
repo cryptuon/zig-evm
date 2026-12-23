@@ -478,3 +478,16 @@ test "access-recording: BALANCE records a balance read of the queried address" {
     }
     try testing.expectEqual(@as(usize, 1), balance_reads);
 }
+
+test "access-recording: transient slots never enter either access set" {
+    var evm = try EVM.init(testing.allocator);
+    defer evm.deinit();
+    var recorder = AccessRecorder.init(testing.allocator);
+    defer recorder.deinit();
+    evm.access = &recorder;
+    evm.resetForExecution(&.{ 0x60, 42, 0x60, 1, 0x5d, 0x60, 1, 0x5c }, evm.current_address, 1000);
+    try evm.execute();
+    try testing.expect(evm.stack.pop().?.eq(BigInt.init(42)));
+    try testing.expect(recorder.read_set.entries.items.len == 0);
+    try testing.expect(recorder.write_set.keys.items.len == 0);
+}

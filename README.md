@@ -286,6 +286,10 @@ pub fn main() !void {
 }
 ```
 
+`execute()` reports `error.InvalidOpcode` for `0xfe`. In `executeTransaction()`
+and nested calls, an exceptional halt consumes the frame’s entire gas allowance.
+`REVERT` returns unused gas to the caller.
+
 #### C - FFI usage
 
 ```c

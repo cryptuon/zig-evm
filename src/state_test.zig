@@ -3,7 +3,7 @@
 // Offline replay/conformance harness. Given a JSON state test
 //
 //   { "pre":  { "<addr>": {balance,nonce,code,storage}, ... },
-//     "txs":  [ {from,to,value,data,gas}, ... ],
+//     "txs":  [ {from,to,value,data,gas,accessList?}, ... ],
 //     "post": { "<addr>": {balance?,nonce?,storage?}, ... } }
 //
 // it loads the pre-state, runs each transaction through EVM.executeTransaction,
@@ -63,6 +63,24 @@ fn getStr(obj: std.json.ObjectMap, key: []const u8) ?[]const u8 {
     };
 }
 
+fn parseAccessList(arena: Allocator, value: std.json.Value) ![]const main.AccessListEntry {
+    if (value != .array) return error.InvalidAccessList;
+    const entries = try arena.alloc(main.AccessListEntry, value.array.items.len);
+    for (entries, value.array.items) |*entry, item| {
+        if (item != .object) return error.InvalidAccessList;
+        const address = getStr(item.object, "address") orelse return error.InvalidAccessList;
+        const keys = item.object.get("storageKeys") orelse return error.InvalidAccessList;
+        if (keys != .array) return error.InvalidAccessList;
+        const slots = try arena.alloc(BigInt, keys.array.items.len);
+        for (slots, keys.array.items) |*slot, key| {
+            if (key != .string) return error.InvalidAccessList;
+            slot.* = try bigFromHex(key.string);
+        }
+        entry.* = .{ .address = try addrFromHex(address), .storage_keys = slots };
+    }
+    return entries;
+}
+
 pub const Result = struct {
     checks: usize = 0,
     mismatches: usize = 0,
@@ -113,7 +131,10 @@ pub fn run(allocator: Allocator, json_bytes: []const u8) !Result {
             const data: []const u8 = if (getStr(t, "data")) |d| try bytesFromHex(allocator, d) else &[_]u8{};
             defer if (data.len > 0) allocator.free(data);
             const gas: u64 = if (getStr(t, "gas")) |g| @intCast((try bigFromHex(g)).data[0]) else 1_000_000;
+            var arena = std.heap.ArenaAllocator.init(allocator);
+            defer arena.deinit();
             const tx = Transaction{
+                .access_list = if (t.get("accessList")) |list| try parseAccessList(arena.allocator(), list) else &.{},
                 .from = from,
                 .to = to,
                 .value = if (getStr(t, "value")) |v| try bigFromHex(v) else BigInt.zero(),
@@ -213,4 +234,19 @@ const fixture_bad =
 test "state_test: a wrong expectation is reported as a mismatch" {
     const res = try run(testing.allocator, fixture_bad);
     try testing.expectEqual(@as(usize, 1), res.mismatches);
+}
+
+test "state_test: accessList charges both address and storage key before nonce bump" {
+    // One gas below 25,300, then exactly enough for the same list.
+    const res = try run(testing.allocator,
+        \\{
+        \\  "pre": {"0xaa": {"nonce":"0x0"}},
+        \\  "txs": [{"from":"0xaa","to":"0xbb","gas":"0x62d3",
+        \\           "accessList":[{"address":"0xbb","storageKeys":["0x05"]}]},
+        \\          {"from":"0xaa","to":"0xbb","gas":"0x62d4",
+        \\           "accessList":[{"address":"0xbb","storageKeys":["0x05"]}]}],
+        \\  "post": {"0xaa": {"nonce":"0x1"}}
+        \\}
+    );
+    try testing.expectEqual(0, res.mismatches);
 }

@@ -169,6 +169,11 @@ pub const OpcodeImpl = struct {
     execute: *const fn (*EVM) anyerror!void,
 };
 
+pub const AccessListEntry = struct {
+    address: [20]u8,
+    storage_keys: []const BigInt = &.{},
+};
+
 pub const Transaction = struct {
     from: [20]u8,
     to: ?[20]u8,
@@ -176,7 +181,19 @@ pub const Transaction = struct {
     data: []const u8,
     gas_limit: u64,
     gas_price: BigInt,
+    access_list: []const AccessListEntry = &.{},
 };
+
+fn intrinsicGas(tx: Transaction) struct { cost: u64, floor: u64 } {
+    var tokens: u64 = 0;
+    for (tx.data) |byte| tokens += if (byte == 0) @as(u64, 1) else 4;
+
+    var cost = 21_000 + 4 * tokens;
+    if (tx.to == null) cost += 32_000 + 2 * ((tx.data.len + 31) / 32);
+    // EIP-2930 charges duplicates even though the warm set deduplicates them.
+    for (tx.access_list) |entry| cost += 2_400 + 1_900 * entry.storage_keys.len;
+    return .{ .cost = cost, .floor = 21_000 + 10 * tokens };
+}
 
 pub const Account = struct {
     balance: BigInt,
@@ -239,6 +256,7 @@ pub const EVM = struct {
     opcodes: std.AutoHashMap(Opcode, OpcodeImpl),
     accounts: std.AutoHashMap([20]u8, Account),
     current_transaction: ?Transaction,
+    transaction_fork: enum { cancun, prague, osaka } = .cancun,
 
     // Environmental information
     current_address: [20]u8,
@@ -485,24 +503,18 @@ pub const EVM = struct {
             .SHA3 => 30, // Base cost, additional cost per word
 
             // Environmental operations
-            .ADDRESS, .ORIGIN, .CALLER, .GASPRICE, .TIMESTAMP, .NUMBER,
-            .DIFFICULTY, .GASLIMIT, .CHAINID, .BASEFEE => 2,
+            .ADDRESS, .ORIGIN, .CALLER, .GASPRICE, .TIMESTAMP, .NUMBER, .DIFFICULTY, .GASLIMIT, .CHAINID, .BASEFEE, .COINBASE => 2,
             .BALANCE => 0, // EIP-2929 cold/warm cost charged in-opcode
             .EXTCODESIZE, .EXTCODEHASH, .EXTCODECOPY => 0, // EIP-2929 account access charged in-opcode
             .SELFBALANCE => 5,
 
             // Stack operations
             .POP => 2,
-            .PUSH1, .PUSH2, .PUSH3, .PUSH4, .PUSH5, .PUSH6, .PUSH7, .PUSH8,
-            .PUSH9, .PUSH10, .PUSH11, .PUSH12, .PUSH13, .PUSH14, .PUSH15, .PUSH16,
-            .PUSH17, .PUSH18, .PUSH19, .PUSH20, .PUSH21, .PUSH22, .PUSH23, .PUSH24,
-            .PUSH25, .PUSH26, .PUSH27, .PUSH28, .PUSH29, .PUSH30, .PUSH31, .PUSH32 => 3,
+            .PUSH1, .PUSH2, .PUSH3, .PUSH4, .PUSH5, .PUSH6, .PUSH7, .PUSH8, .PUSH9, .PUSH10, .PUSH11, .PUSH12, .PUSH13, .PUSH14, .PUSH15, .PUSH16, .PUSH17, .PUSH18, .PUSH19, .PUSH20, .PUSH21, .PUSH22, .PUSH23, .PUSH24, .PUSH25, .PUSH26, .PUSH27, .PUSH28, .PUSH29, .PUSH30, .PUSH31, .PUSH32 => 3,
 
-            .DUP1, .DUP2, .DUP3, .DUP4, .DUP5, .DUP6, .DUP7, .DUP8,
-            .DUP9, .DUP10, .DUP11, .DUP12, .DUP13, .DUP14, .DUP15, .DUP16 => 3,
+            .DUP1, .DUP2, .DUP3, .DUP4, .DUP5, .DUP6, .DUP7, .DUP8, .DUP9, .DUP10, .DUP11, .DUP12, .DUP13, .DUP14, .DUP15, .DUP16 => 3,
 
-            .SWAP1, .SWAP2, .SWAP3, .SWAP4, .SWAP5, .SWAP6, .SWAP7, .SWAP8,
-            .SWAP9, .SWAP10, .SWAP11, .SWAP12, .SWAP13, .SWAP14, .SWAP15, .SWAP16 => 3,
+            .SWAP1, .SWAP2, .SWAP3, .SWAP4, .SWAP5, .SWAP6, .SWAP7, .SWAP8, .SWAP9, .SWAP10, .SWAP11, .SWAP12, .SWAP13, .SWAP14, .SWAP15, .SWAP16 => 3,
 
             // Memory operations
             .MLOAD, .MSTORE, .MSTORE8 => 3,
@@ -1041,46 +1053,6 @@ pub const EVM = struct {
         }
     }
 
-    pub fn applyTransaction(self: *EVM, transaction: Transaction) !void {
-        var from_account = try self.getOrCreateAccount(transaction.from);
-        if (from_account.balance.lt(transaction.value)) {
-            return error.InsufficientBalance;
-        }
-
-        from_account.balance = from_account.balance.sub(transaction.value);
-        from_account.nonce += 1;
-
-        if (transaction.to) |to| {
-            var to_account = try self.getOrCreateAccount(to);
-            to_account.balance = to_account.balance.add(transaction.value);
-
-            if (to_account.code.len > 0) {
-                self.current_transaction = transaction;
-                self.code = to_account.code;
-                self.pc = 0;
-                self.gas = transaction.gas_limit;
-                try self.execute();
-                self.current_transaction = null;
-            }
-        } else {
-            // Contract creation
-            const new_account = Account{
-                .balance = transaction.value,
-                .nonce = 0,
-                .code = try self.allocator.dupe(u8, transaction.data),
-                .storage = std.AutoHashMap(BigInt, BigInt).init(self.allocator),
-            };
-            // Generate new address (simplified for this example)
-            var new_address: [20]u8 = undefined;
-            var hash: [32]u8 = undefined;
-            std.crypto.hash.sha2.Sha256.hash(&transaction.from, &hash, .{});
-            for (0..20) |i| {
-                new_address[i] = hash[i];
-            }
-            try self.accounts.put(new_address, new_account);
-        }
-    }
-
     /// Execute a complete top-level transaction against the current world
     /// state: intrinsic gas, nonce bump, value transfer, then either contract
     /// execution (callee with code) or contract creation (to == null), with the
@@ -1092,14 +1064,44 @@ pub const EVM = struct {
         self.caller_address = tx.from;
         self.call_value = tx.value;
 
-        // Intrinsic gas (base; calldata/access-list costs omitted for now).
-        try self.consumeGas(21000);
+        if (self.transaction_fork == .osaka and tx.gas_limit > 1 << 24) return error.GasLimitTooHigh;
+        const intrinsic = intrinsicGas(tx);
+        const floor = if (self.transaction_fork == .cancun) 0 else intrinsic.floor;
+        if (tx.gas_limit < floor) return error.OutOfGas;
+        try self.consumeGas(intrinsic.cost);
+
+        // EIP-2929/3651: reset already warmed the sender. Include all active
+        // precompile addresses, even when execution support is incomplete.
+        _ = try self.accessAccount(self.coinbase);
+        const last: usize = if (self.transaction_fork == .cancun) 0x0a else 0x11;
+        var addr = [_]u8{0} ** 20;
+        for (1..last + 1) |i| {
+            addr[19] = @intCast(i);
+            _ = try self.accessAccount(addr);
+        }
+        if (self.transaction_fork == .osaka) {
+            _ = try self.accessAccount([_]u8{0} ** 18 ++ .{ 1, 0 });
+        }
+        for (tx.access_list) |entry| {
+            _ = try self.accessAccount(entry.address);
+            for (entry.storage_keys) |key| _ = try self.accessSlot(entry.address, key);
+        }
 
         const from_bal = try self.loadBalance(tx.from);
         if (from_bal.lt(tx.value)) return error.InsufficientBalance;
 
         const sender_nonce: u64 = if (self.accounts.get(tx.from)) |a| a.nonce else 0;
         if (self.accounts.getPtr(tx.from)) |a| a.nonce += 1;
+
+        // EIP-7623 sets a minimum total after refunds, leaving the full
+        // execution budget above the standard intrinsic charge available.
+        defer {
+            self.applyRefund();
+            if (self.gas_used < floor) {
+                self.gas -= floor - self.gas_used;
+                self.gas_used = floor;
+            }
+        }
 
         if (tx.to) |to_addr| {
             if (!tx.value.isZero()) {
@@ -1109,18 +1111,14 @@ pub const EVM = struct {
             }
             _ = try self.accessAccount(to_addr);
             const code = if (self.accounts.get(to_addr)) |acc| acc.code else &[_]u8{};
-            if (code.len == 0) {
-                self.applyRefund();
-                return true; // plain value transfer
-            }
-            const ok = try self.runSubContext(code, to_addr, tx.from, tx.value, tx.data, false, self.gas);
-            self.applyRefund();
-            return ok;
+            if (code.len == 0) return true;
+            return self.runSubContext(code, to_addr, tx.from, tx.value, tx.data, false, self.gas);
         }
 
         // Contract-creation transaction: run tx.data as init code at the
         // CREATE address and adopt its RETURN data as the deployed code.
         const new_address = crypto.createAddress(tx.from, sender_nonce);
+        _ = try self.accessAccount(new_address);
         if (!self.accounts.contains(new_address)) {
             try self.accounts.put(new_address, .{
                 .balance = BigInt.zero(),
@@ -1141,7 +1139,6 @@ pub const EVM = struct {
                 acct.code = try self.allocator.dupe(u8, self.return_data);
             }
         }
-        self.applyRefund();
         return ok;
     }
 
@@ -1360,11 +1357,11 @@ pub fn main() !void {
     const bytecode = &[_]u8{ 0x60, 0x03, 0x60, 0x04, 0x01, 0x60, 0x02, 0x02, 0x00 }; // PUSH1 3, PUSH1 4, ADD, PUSH1 2, MUL, STOP
     evm.code = bytecode;
     evm.pc = 0;
-    
+
     try evm.execute();
 
     std.debug.print("Execution completed successfully\n", .{});
-    
+
     // Print the result of our computation
     if (evm.stack.pop()) |result| {
         std.debug.print("Result: {d}\n", .{result.data[0]});

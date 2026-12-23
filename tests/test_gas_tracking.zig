@@ -242,3 +242,71 @@ test "gas tracking: gas info helper function" {
     try testing.expect(gas_info.remaining == 997);
     try testing.expect(gas_info.limit == 1000);
 }
+
+fn installCallee(evm: *EVM, code: []const u8) ![20]u8 {
+    const address = [_]u8{0} ** 19 ++ [_]u8{0x42};
+    try evm.accounts.put(address, .{
+        .balance = BigInt.zero(),
+        .nonce = 0,
+        .code = try evm.allocator.dupe(u8, code),
+        .storage = std.AutoHashMap(BigInt, BigInt).init(evm.allocator),
+    });
+    return address;
+}
+
+fn expectFailedCallGas(code: []const u8, callee_used: u64) !void {
+    var evm = try EVM.init(testing.allocator);
+    defer evm.deinit();
+    evm.setGasLimit(100_000);
+    _ = try installCallee(evm, code);
+
+    // Empty input/output, no value, target 0x42, forward 50,000 gas.
+    for (0..5) |_| try evm.stack.push(evm.allocator, BigInt.zero());
+    try evm.stack.push(evm.allocator, BigInt.init(0x42));
+    try evm.stack.push(evm.allocator, BigInt.init(50_000));
+    evm.code = &.{ 0xf1, 0x5a }; // CALL, GAS
+    try evm.execute();
+
+    const used = EVM.getGasCost(.CALL) + EVM.COLD_ACCOUNT_ACCESS_COST + callee_used + EVM.getGasCost(.GAS);
+    try testing.expectEqual(used, evm.gas_used);
+    try testing.expectEqual(100_000 - used, evm.gas);
+    try testing.expectEqual(evm.gas, evm.stack.pop().?.data[0]);
+    try testing.expect(evm.stack.pop().?.isZero());
+}
+
+test "CALL consumes all forwarded gas on exceptional halts" {
+    try expectFailedCallGas(&.{0xfe}, 50_000); // INVALID
+    try expectFailedCallGas(&.{0x0c}, 50_000); // undefined opcode
+    try expectFailedCallGas(&.{0x50}, 50_000); // POP underflow
+    try expectFailedCallGas(&.{ 0x60, 0, 0x56 }, 50_000); // bad JUMP
+    try expectFailedCallGas(&.{ 0x5b, 0x60, 0, 0x56 }, 50_000); // loop until out of gas
+}
+
+test "CALL returns unused gas on REVERT" {
+    try expectFailedCallGas(&.{ 0x60, 0, 0x60, 0, 0xfd }, 2 * EVM.getGasCost(.PUSH1) + EVM.getGasCost(.REVERT));
+}
+
+test "INVALID consumes the entire transaction gas limit" {
+    var evm = try EVM.init(testing.allocator);
+    defer evm.deinit();
+    const target = try installCallee(evm, &.{0xfe});
+    const ok = try evm.executeTransaction(.{
+        .from = [_]u8{0} ** 20,
+        .to = target,
+        .value = BigInt.zero(),
+        .data = &.{},
+        .gas_limit = 100_000,
+        .gas_price = BigInt.zero(),
+    });
+    try testing.expect(!ok);
+    try testing.expectEqual(100_000, evm.gas_used);
+    try testing.expectEqual(0, evm.gas);
+}
+
+test "INVALID has a dedicated opcode error" {
+    var evm = try EVM.init(testing.allocator);
+    defer evm.deinit();
+    evm.setGasLimit(100);
+    evm.code = &.{0xfe};
+    try testing.expectError(error.InvalidOpcode, evm.execute());
+}

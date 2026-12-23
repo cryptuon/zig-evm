@@ -617,6 +617,9 @@ pub const EVM = struct {
         const stop_impl = @import("opcodes/stop.zig").getImpl();
         try self.opcodes.put(@enumFromInt(stop_impl.code), stop_impl.impl);
 
+        const invalid_impl = @import("opcodes/invalid.zig").getImpl();
+        try self.opcodes.put(@enumFromInt(invalid_impl.code), invalid_impl.impl);
+
         const pop_impl = @import("opcodes/pop.zig").getImpl();
         try self.opcodes.put(@enumFromInt(pop_impl.code), pop_impl.impl);
 
@@ -1335,6 +1338,9 @@ pub const EVM = struct {
 
         var ok = true;
         self.execute() catch {
+            // Exceptional halts burn the remaining frame gas. REVERT exits normally.
+            self.gas_used += self.gas;
+            self.gas = 0;
             ok = false;
         };
         if (self.execution_reverted) ok = false;

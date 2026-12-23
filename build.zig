@@ -12,7 +12,7 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
         }),
     });
-    
+
     b.installArtifact(exe);
 
     const run_cmd = b.addRunArtifact(exe);
@@ -290,6 +290,7 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
         }),
     });
+    b.installArtifact(state_test_exe);
     const run_state_test = b.addRunArtifact(state_test_exe);
     if (b.args) |cli_args| run_state_test.addArgs(cli_args);
     const state_test_step = b.step("state-test", "Replay a JSON state test and check post-state (pass -- <file>)");

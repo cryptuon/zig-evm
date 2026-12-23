@@ -49,8 +49,8 @@ against sequential execution yet, so this README makes no speedup claim; see
 
 | | |
 |---|---|
-| **Works** | Interpreter with about 140 opcodes including `TLOAD`/`TSTORE` (EIP-1153), 256-bit arithmetic, EIP-2929 gas and EIP-3529 refunds, intrinsic transaction gas (calldata, creation, access lists, warm coinbase, Prague floor, Osaka cap), exceptional halts that consume the frame's gas, nested calls; precompiles 0x01-0x09; single-threaded Block-STM reference executor on real bytecode; conflict-structure reports; C ABI with Python and Rust bindings (tested in CI on Linux, macOS and Windows) |
-| **In progress** | Conformance against the official Ethereum tests; experimental wave schedulers; memory-expansion gas in every memory-touching opcode ([#30](https://github.com/cryptuon/zig-evm/issues/30)); CREATE/CREATE2 code-deposit gas, size limits and collision rules ([#33](https://github.com/cryptuon/zig-evm/issues/33)); `SELFDESTRUCT` with EIP-6780 semantics ([#26](https://github.com/cryptuon/zig-evm/issues/26)); JavaScript bindings (not run in CI, [#14](https://github.com/cryptuon/zig-evm/issues/14)) |
+| **Works** | Interpreter with about 140 opcodes including `TLOAD`/`TSTORE` (EIP-1153), 256-bit arithmetic, EIP-2929 gas and EIP-3529 refunds, intrinsic transaction gas (calldata, creation, access lists, warm coinbase, Prague floor, Osaka cap), exceptional halts that consume the frame's gas, nested calls; precompiles 0x01-0x09; single-threaded Block-STM reference executor on real bytecode; conflict-structure reports; C ABI with Python and Rust bindings (tested in CI on Linux, macOS and Windows) and JavaScript bindings via Koffi (tested in CI on Linux) |
+| **In progress** | Conformance against the official Ethereum tests; experimental wave schedulers; memory-expansion gas in every memory-touching opcode ([#30](https://github.com/cryptuon/zig-evm/issues/30)); CREATE/CREATE2 code-deposit gas, size limits and collision rules ([#33](https://github.com/cryptuon/zig-evm/issues/33)); `SELFDESTRUCT` with EIP-6780 semantics ([#26](https://github.com/cryptuon/zig-evm/issues/26)) |
 | **Planned** | Shanghai/Cancun opcodes (`PUSH0` first), multi-threaded Block-STM scheduler and a reproducible parallel-vs-sequential benchmark, differential fuzzing, independent audit, versioned ABI ([Roadmap](ROADMAP.md)) |
 
 **Token:** none. This project has no token, and none is planned.
@@ -62,7 +62,7 @@ flowchart TB
     subgraph Hosts["Embedders"]
         PY["Python bindings - bindings/python"]
         RS["Rust bindings - bindings/rust"]
-        JS["JS bindings - bindings/js (experimental)"]
+        JS["JS bindings - bindings/js (Koffi)"]
         CH["C programs - include/zigevm.h"]
     end
 
@@ -134,7 +134,7 @@ execution and batch execution to the language bindings. See
 | JSON state-test replay | ✅ works | [`src/state_test.zig`](src/state_test.zig) |
 | C ABI with Python and Rust bindings | ✅ works | [`docs/FFI.md`](docs/FFI.md), [`docs/BINDINGS.md`](docs/BINDINGS.md) |
 | Wave schedulers and FFI batch executor | 🚧 in progress | [`src/parallel_optimized.zig`](src/parallel_optimized.zig), [`src/batch_executor.zig`](src/batch_executor.zig) |
-| JavaScript bindings (`ffi-napi`, not run in CI; move to Koffi tracked in [#14](https://github.com/cryptuon/zig-evm/issues/14)) | 🚧 in progress | [`bindings/js`](bindings/js) |
+| JavaScript bindings (`koffi`) | ✅ works | [`bindings/js`](bindings/js) |
 | Official Ethereum execution-spec and state tests | 🚧 in progress | [Limitations](#limitations) |
 | `SELFDESTRUCT` with EIP-6780 semantics | 🚧 in progress | [#26](https://github.com/cryptuon/zig-evm/issues/26) |
 | Shanghai/Cancun opcodes (`PUSH0`, `MCOPY`, blob opcodes) | 📋 planned | [Roadmap](ROADMAP.md) |
@@ -147,7 +147,7 @@ Bytecode compiled by a recent `solc` uses `PUSH0` and currently fails with
 
 Prerequisites: **Zig 0.15.2 exactly** (0.14 and earlier, and 0.16 and later, do
 not build). For the bindings: Python 3.8+ (CI uses 3.12), Rust 1.70+, or
-Node.js with a working `ffi-napi` build (experimental).
+Node.js LTS.
 
 ```bash
 git clone https://github.com/cryptuon/zig-evm.git
@@ -178,7 +178,7 @@ zig-evm/
 ├── src/                 # interpreter (main.zig), opcodes/, bigint, precompiles,
 │                        # Block-STM (block_stm, mvcc, evm_block), schedulers, ffi.zig
 ├── include/zigevm.h     # C header for the C ABI
-├── bindings/            # python/ (ctypes), rust/ (safe API), js/ (ffi-napi, experimental)
+├── bindings/            # python/ (ctypes), rust/ (safe API), js/ (koffi)
 ├── tests/               # unit tests, imported from test.zig
 ├── testdata/            # sample access trace and state test
 ├── test_engine.zig      # Block-STM engine tests (repo root so ../src imports work)
@@ -246,7 +246,7 @@ hardware and workload; treat this table as directional, not a benchmark.
 
 | Project | What it is | Parallel execution | Embeddable as a library | Notes |
 |---------|-----------|--------------------|--------------------------|-------|
-| **Zig EVM** | Embeddable EVM engine (Zig), prototype | Block-STM engine (single-threaded reference) plus experimental wave schedulers; no wall-clock benchmark yet | Yes, C ABI + Python/Rust bindings (JS experimental) | Not a chain; you bring the network |
+| **Zig EVM** | Embeddable EVM engine (Zig), prototype | Block-STM engine (single-threaded reference) plus experimental wave schedulers; no wall-clock benchmark yet | Yes, C ABI + Python/Rust/JS bindings | Not a chain; you bring the network |
 | **Monad** | Full L1 chain / client | Optimistic parallel execution | No — you run/join the chain | High-throughput chain, not a drop-in engine |
 | **reth** (revm) | Full Ethereum execution client | Varies by version; see the reth docs | Partially — `revm` is embeddable in Rust | Mature, widely used; reth 2.0 shipped April 2026 |
 | **geth** | Full Ethereum execution client | Sequential | No — client, not a library | The de-facto reference implementation |
@@ -330,7 +330,12 @@ print(f"Success: {result.success}, Gas used: {result.gas_used}")
 evm.destroy()
 ```
 
-#### JavaScript (experimental)
+#### JavaScript
+
+```sh
+zig build lib -Doptimize=ReleaseFast
+cd bindings/js && npm install && npm test
+```
 
 ```javascript
 const { EVM } = require('zigevm');

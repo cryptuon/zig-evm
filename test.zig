@@ -13,6 +13,7 @@ comptime {
     _ = @import("tests/test_memory.zig");
     _ = @import("tests/test_flow_control.zig");
     _ = @import("tests/test_advanced_opcodes.zig");
+    _ = @import("tests/test_selfdestruct.zig");
     _ = @import("tests/test_advanced_arithmetic.zig");
     _ = @import("tests/test_shift_ops.zig");
     _ = @import("tests/test_push_ops.zig");

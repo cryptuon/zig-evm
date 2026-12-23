@@ -305,7 +305,16 @@ pub const EVM = struct {
     // journal length on entry and unwinds back to it on revert.
     journal: std.ArrayListUnmanaged(JournalEntry),
 
-    pub const JournalEntry = struct { key: StateKey, old: BigInt };
+    // EIP-6780: only addresses created this transaction can be deleted.
+    // The flag records whether deletion is pending at transaction end.
+    created: std.AutoHashMap([20]u8, bool),
+
+    pub const JournalEntry = union(enum) {
+        state: struct { key: StateKey, old: BigInt },
+        new_account: [20]u8,
+        created: [20]u8,
+        deletion: [20]u8,
+    };
 
     pub fn init(allocator: Allocator) !*EVM {
         var evm = try allocator.create(EVM);
@@ -349,6 +358,7 @@ pub const EVM = struct {
             .original_values = StateKeyHashMap(BigInt).init(allocator),
             .gas_refund = 0,
             .journal = .{},
+            .created = std.AutoHashMap([20]u8, bool).init(allocator),
         };
         try evm.loadOpcodes();
         return evm;
@@ -373,6 +383,7 @@ pub const EVM = struct {
         self.gas_used = 0;
         self.stop_execution = false;
         self.execution_reverted = false;
+        if (self.return_data.len > 0) self.allocator.free(self.return_data);
         self.return_data = &[_]u8{};
         self.code = code;
         self.current_address = current_address;
@@ -383,6 +394,7 @@ pub const EVM = struct {
         self.original_values.clearRetainingCapacity();
         self.gas_refund = 0;
         self.journal.clearRetainingCapacity();
+        self.created.clearRetainingCapacity();
         self.warm_accounts.put(current_address, {}) catch {};
     }
 
@@ -435,8 +447,19 @@ pub const EVM = struct {
         var i = self.journal.items.len;
         while (i > marker) {
             i -= 1;
-            const e = self.journal.items[i];
-            self.restoreState(e.key, e.old);
+            switch (self.journal.items[i]) {
+                .state => |e| self.restoreState(e.key, e.old),
+                .new_account => |addr| self.removeAccount(addr),
+                .created => |addr| {
+                    _ = self.created.remove(addr);
+                    // A prefunded account had no code before creation.
+                    if (self.accounts.getPtr(addr)) |acct| {
+                        if (acct.code.len > 0) self.allocator.free(acct.code);
+                        acct.code = &.{};
+                    }
+                },
+                .deletion => |addr| self.created.getPtr(addr).?.* = false,
+            }
         }
         self.journal.shrinkRetainingCapacity(marker);
     }
@@ -470,6 +493,7 @@ pub const EVM = struct {
         return switch (opcode) {
             // Base costs
             .STOP => 0,
+            .SELFDESTRUCT => 5000,
             .ADD, .SUB, .MUL, .DIV, .SDIV, .MOD, .SMOD, .ADDMOD, .MULMOD => 3,
             .EXP => 10, // Base cost, actual cost depends on exponent
             .SIGNEXTEND => 5,
@@ -485,24 +509,18 @@ pub const EVM = struct {
             .SHA3 => 30, // Base cost, additional cost per word
 
             // Environmental operations
-            .ADDRESS, .ORIGIN, .CALLER, .GASPRICE, .TIMESTAMP, .NUMBER,
-            .DIFFICULTY, .GASLIMIT, .CHAINID, .BASEFEE => 2,
+            .ADDRESS, .ORIGIN, .CALLER, .GASPRICE, .TIMESTAMP, .NUMBER, .DIFFICULTY, .GASLIMIT, .CHAINID, .BASEFEE => 2,
             .BALANCE => 0, // EIP-2929 cold/warm cost charged in-opcode
             .EXTCODESIZE, .EXTCODEHASH, .EXTCODECOPY => 0, // EIP-2929 account access charged in-opcode
             .SELFBALANCE => 5,
 
             // Stack operations
             .POP => 2,
-            .PUSH1, .PUSH2, .PUSH3, .PUSH4, .PUSH5, .PUSH6, .PUSH7, .PUSH8,
-            .PUSH9, .PUSH10, .PUSH11, .PUSH12, .PUSH13, .PUSH14, .PUSH15, .PUSH16,
-            .PUSH17, .PUSH18, .PUSH19, .PUSH20, .PUSH21, .PUSH22, .PUSH23, .PUSH24,
-            .PUSH25, .PUSH26, .PUSH27, .PUSH28, .PUSH29, .PUSH30, .PUSH31, .PUSH32 => 3,
+            .PUSH1, .PUSH2, .PUSH3, .PUSH4, .PUSH5, .PUSH6, .PUSH7, .PUSH8, .PUSH9, .PUSH10, .PUSH11, .PUSH12, .PUSH13, .PUSH14, .PUSH15, .PUSH16, .PUSH17, .PUSH18, .PUSH19, .PUSH20, .PUSH21, .PUSH22, .PUSH23, .PUSH24, .PUSH25, .PUSH26, .PUSH27, .PUSH28, .PUSH29, .PUSH30, .PUSH31, .PUSH32 => 3,
 
-            .DUP1, .DUP2, .DUP3, .DUP4, .DUP5, .DUP6, .DUP7, .DUP8,
-            .DUP9, .DUP10, .DUP11, .DUP12, .DUP13, .DUP14, .DUP15, .DUP16 => 3,
+            .DUP1, .DUP2, .DUP3, .DUP4, .DUP5, .DUP6, .DUP7, .DUP8, .DUP9, .DUP10, .DUP11, .DUP12, .DUP13, .DUP14, .DUP15, .DUP16 => 3,
 
-            .SWAP1, .SWAP2, .SWAP3, .SWAP4, .SWAP5, .SWAP6, .SWAP7, .SWAP8,
-            .SWAP9, .SWAP10, .SWAP11, .SWAP12, .SWAP13, .SWAP14, .SWAP15, .SWAP16 => 3,
+            .SWAP1, .SWAP2, .SWAP3, .SWAP4, .SWAP5, .SWAP6, .SWAP7, .SWAP8, .SWAP9, .SWAP10, .SWAP11, .SWAP12, .SWAP13, .SWAP14, .SWAP15, .SWAP16 => 3,
 
             // Memory operations
             .MLOAD, .MSTORE, .MSTORE8 => 3,
@@ -563,6 +581,7 @@ pub const EVM = struct {
         self.warm_slots.deinit();
         self.original_values.deinit();
         self.journal.deinit(self.allocator);
+        self.created.deinit();
         // return_data, when non-empty, is an allocator-owned buffer (RETURN /
         // REVERT / CALL); the empty default is a static slice.
         if (self.return_data.len > 0) self.allocator.free(self.return_data);
@@ -947,6 +966,9 @@ pub const EVM = struct {
         const return_impl = @import("opcodes/return.zig").getImpl();
         try self.opcodes.put(@enumFromInt(return_impl.code), return_impl.impl);
 
+        const selfdestruct_impl = @import("opcodes/selfdestruct.zig").getImpl();
+        try self.opcodes.put(@enumFromInt(selfdestruct_impl.code), selfdestruct_impl.impl);
+
         const revert_impl = @import("opcodes/revert.zig").getImpl();
         try self.opcodes.put(@enumFromInt(revert_impl.code), revert_impl.impl);
 
@@ -1114,6 +1136,7 @@ pub const EVM = struct {
                 return true; // plain value transfer
             }
             const ok = try self.runSubContext(code, to_addr, tx.from, tx.value, tx.data, false, self.gas);
+            if (ok) try self.finishDeletions();
             self.applyRefund();
             return ok;
         }
@@ -1121,14 +1144,7 @@ pub const EVM = struct {
         // Contract-creation transaction: run tx.data as init code at the
         // CREATE address and adopt its RETURN data as the deployed code.
         const new_address = crypto.createAddress(tx.from, sender_nonce);
-        if (!self.accounts.contains(new_address)) {
-            try self.accounts.put(new_address, .{
-                .balance = BigInt.zero(),
-                .nonce = 0,
-                .code = &[_]u8{},
-                .storage = std.AutoHashMap(BigInt, BigInt).init(self.allocator),
-            });
-        }
+        if (!try self.beginCreation(new_address)) return false;
         if (!tx.value.isZero()) {
             try self.storeBalance(tx.from, from_bal.sub(tx.value));
             const nb = try self.loadBalance(new_address);
@@ -1140,9 +1156,49 @@ pub const EVM = struct {
                 if (acct.code.len > 0) self.allocator.free(acct.code);
                 acct.code = try self.allocator.dupe(u8, self.return_data);
             }
+            try self.finishDeletions();
+        } else {
+            self.revertTo(0);
         }
         self.applyRefund();
         return ok;
+    }
+
+    pub fn beginCreation(self: *EVM, address: [20]u8) !bool {
+        _ = try self.accessAccount(address);
+        if (self.accounts.get(address)) |acct| {
+            if (acct.nonce != 0 or acct.code.len != 0 or self.created.contains(address)) return false;
+        } else {
+            try self.journal.append(self.allocator, .{ .new_account = address });
+            _ = try self.getOrCreateAccount(address);
+        }
+        try self.journal.append(self.allocator, .{ .created = address });
+        try self.created.put(address, false);
+        return true;
+    }
+
+    pub fn scheduleDeletion(self: *EVM, address: [20]u8) !void {
+        const pending = self.created.getPtr(address) orelse return;
+        if (pending.*) return;
+        try self.journal.append(self.allocator, .{ .deletion = address });
+        pending.* = true;
+    }
+
+    fn finishDeletions(self: *EVM) !void {
+        var it = self.created.iterator();
+        while (it.next()) |entry| {
+            if (!entry.value_ptr.*) continue;
+            const addr = entry.key_ptr.*;
+            try self.noteWrite(StateKey.codeOf(addr));
+            try self.noteWrite(StateKey.nonceOf(addr));
+            self.removeAccount(addr);
+        }
+    }
+
+    fn removeAccount(self: *EVM, address: [20]u8) void {
+        var removed = self.accounts.fetchRemove(address) orelse return;
+        removed.value.storage.deinit();
+        if (removed.value.code.len > 0) self.allocator.free(removed.value.code);
     }
 
     fn getOrCreateAccount(self: *EVM, address: [20]u8) !*Account {
@@ -1185,7 +1241,7 @@ pub const EVM = struct {
     /// previous SSTORE behaviour.
     pub fn storeStorage(self: *EVM, address: [20]u8, slot: BigInt, value: BigInt) !void {
         const key = StateKey.storageOf(address, slot);
-        try self.journal.append(self.allocator, .{ .key = key, .old = self.peekState(key) });
+        try self.journal.append(self.allocator, .{ .state = .{ .key = key, .old = self.peekState(key) } });
         if (self.view) |v| {
             try v.write(key, value);
             return;
@@ -1212,7 +1268,11 @@ pub const EVM = struct {
     /// value transfers are serializable under parallel execution.
     pub fn storeBalance(self: *EVM, address: [20]u8, value: BigInt) !void {
         const key = StateKey.balanceOf(address);
-        try self.journal.append(self.allocator, .{ .key = key, .old = self.peekState(key) });
+        if (self.view == null and !self.accounts.contains(address)) {
+            try self.journal.append(self.allocator, .{ .new_account = address });
+        } else {
+            try self.journal.append(self.allocator, .{ .state = .{ .key = key, .old = self.peekState(key) } });
+        }
         if (self.view) |v| {
             try v.write(key, value);
             return;
@@ -1258,8 +1318,7 @@ pub const EVM = struct {
     /// the sub-call succeeded (false on revert or error). On return,
     /// `self.return_data` holds the sub-call's output.
     ///
-    /// State changes are NOT yet journaled, so a reverted sub-call's writes are
-    /// not rolled back — a known limitation tracked for the E1 milestone.
+    /// Reverting a frame unwinds its journal, including pending deletions.
     pub fn runSubContext(
         self: *EVM,
         code: []const u8,
@@ -1360,11 +1419,11 @@ pub fn main() !void {
     const bytecode = &[_]u8{ 0x60, 0x03, 0x60, 0x04, 0x01, 0x60, 0x02, 0x02, 0x00 }; // PUSH1 3, PUSH1 4, ADD, PUSH1 2, MUL, STOP
     evm.code = bytecode;
     evm.pc = 0;
-    
+
     try evm.execute();
 
     std.debug.print("Execution completed successfully\n", .{});
-    
+
     // Print the result of our computation
     if (evm.stack.pop()) |result| {
         std.debug.print("Result: {d}\n", .{result.data[0]});

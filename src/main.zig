@@ -252,6 +252,7 @@ pub const EVM = struct {
     memory: Memory,
     pc: usize,
     gas: u64,
+    unsupported_opcode: ?u8 = null,
     gas_limit: u64,
     gas_used: u64,
     code: []const u8,
@@ -406,6 +407,7 @@ pub const EVM = struct {
         self.pc = 0;
         self.gas = gas;
         self.gas_limit = gas;
+        self.unsupported_opcode = null;
         self.gas_used = 0;
         self.stop_execution = false;
         self.execution_reverted = false;
@@ -1126,7 +1128,10 @@ pub const EVM = struct {
 
             self.pc += 1;
 
-            const impl = self.opcodes.get(opcode) orelse return error.UnknownOpcode;
+            const impl = self.opcodes.get(opcode) orelse {
+                self.unsupported_opcode = @intFromEnum(opcode);
+                return error.UnknownOpcode;
+            };
             try impl.execute(self);
 
             if (opcode == .STOP) break;

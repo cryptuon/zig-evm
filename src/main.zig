@@ -408,6 +408,18 @@ pub const EVM = struct {
     /// Restore the value of `key` to `value` directly (used when unwinding the
     /// journal on revert); does not itself journal.
     fn restoreState(self: *EVM, key: StateKey, value: BigInt) void {
+        // Nonces and deployed code live in accounts even with a versioned view.
+        if (key.tag == .nonce) {
+            self.accounts.getPtr(key.address).?.nonce = value.data[0];
+            return;
+        }
+        if (key.tag == .code) {
+            // Creation only installs code at an address with no prior code.
+            const acct = self.accounts.getPtr(key.address).?;
+            self.allocator.free(acct.code);
+            acct.code = &.{};
+            return;
+        }
         if (self.view) |v| {
             v.write(key, value) catch {};
             return;
@@ -485,24 +497,18 @@ pub const EVM = struct {
             .SHA3 => 30, // Base cost, additional cost per word
 
             // Environmental operations
-            .ADDRESS, .ORIGIN, .CALLER, .GASPRICE, .TIMESTAMP, .NUMBER,
-            .DIFFICULTY, .GASLIMIT, .CHAINID, .BASEFEE => 2,
+            .ADDRESS, .ORIGIN, .CALLER, .GASPRICE, .TIMESTAMP, .NUMBER, .DIFFICULTY, .GASLIMIT, .CHAINID, .BASEFEE => 2,
             .BALANCE => 0, // EIP-2929 cold/warm cost charged in-opcode
             .EXTCODESIZE, .EXTCODEHASH, .EXTCODECOPY => 0, // EIP-2929 account access charged in-opcode
             .SELFBALANCE => 5,
 
             // Stack operations
             .POP => 2,
-            .PUSH1, .PUSH2, .PUSH3, .PUSH4, .PUSH5, .PUSH6, .PUSH7, .PUSH8,
-            .PUSH9, .PUSH10, .PUSH11, .PUSH12, .PUSH13, .PUSH14, .PUSH15, .PUSH16,
-            .PUSH17, .PUSH18, .PUSH19, .PUSH20, .PUSH21, .PUSH22, .PUSH23, .PUSH24,
-            .PUSH25, .PUSH26, .PUSH27, .PUSH28, .PUSH29, .PUSH30, .PUSH31, .PUSH32 => 3,
+            .PUSH1, .PUSH2, .PUSH3, .PUSH4, .PUSH5, .PUSH6, .PUSH7, .PUSH8, .PUSH9, .PUSH10, .PUSH11, .PUSH12, .PUSH13, .PUSH14, .PUSH15, .PUSH16, .PUSH17, .PUSH18, .PUSH19, .PUSH20, .PUSH21, .PUSH22, .PUSH23, .PUSH24, .PUSH25, .PUSH26, .PUSH27, .PUSH28, .PUSH29, .PUSH30, .PUSH31, .PUSH32 => 3,
 
-            .DUP1, .DUP2, .DUP3, .DUP4, .DUP5, .DUP6, .DUP7, .DUP8,
-            .DUP9, .DUP10, .DUP11, .DUP12, .DUP13, .DUP14, .DUP15, .DUP16 => 3,
+            .DUP1, .DUP2, .DUP3, .DUP4, .DUP5, .DUP6, .DUP7, .DUP8, .DUP9, .DUP10, .DUP11, .DUP12, .DUP13, .DUP14, .DUP15, .DUP16 => 3,
 
-            .SWAP1, .SWAP2, .SWAP3, .SWAP4, .SWAP5, .SWAP6, .SWAP7, .SWAP8,
-            .SWAP9, .SWAP10, .SWAP11, .SWAP12, .SWAP13, .SWAP14, .SWAP15, .SWAP16 => 3,
+            .SWAP1, .SWAP2, .SWAP3, .SWAP4, .SWAP5, .SWAP6, .SWAP7, .SWAP8, .SWAP9, .SWAP10, .SWAP11, .SWAP12, .SWAP13, .SWAP14, .SWAP15, .SWAP16 => 3,
 
             // Memory operations
             .MLOAD, .MSTORE, .MSTORE8 => 3,
@@ -1094,12 +1100,12 @@ pub const EVM = struct {
 
         // Intrinsic gas (base; calldata/access-list costs omitted for now).
         try self.consumeGas(21000);
+        if (tx.to == null) try self.chargeInitCode(tx.data.len, 0);
 
         const from_bal = try self.loadBalance(tx.from);
         if (from_bal.lt(tx.value)) return error.InsufficientBalance;
 
-        const sender_nonce: u64 = if (self.accounts.get(tx.from)) |a| a.nonce else 0;
-        if (self.accounts.getPtr(tx.from)) |a| a.nonce += 1;
+        const sender_nonce = try self.bumpNonce(tx.from);
 
         if (tx.to) |to_addr| {
             if (!tx.value.isZero()) {
@@ -1121,28 +1127,72 @@ pub const EVM = struct {
         // Contract-creation transaction: run tx.data as init code at the
         // CREATE address and adopt its RETURN data as the deployed code.
         const new_address = crypto.createAddress(tx.from, sender_nonce);
-        if (!self.accounts.contains(new_address)) {
-            try self.accounts.put(new_address, .{
-                .balance = BigInt.zero(),
-                .nonce = 0,
-                .code = &[_]u8{},
-                .storage = std.AutoHashMap(BigInt, BigInt).init(self.allocator),
-            });
-        }
-        if (!tx.value.isZero()) {
-            try self.storeBalance(tx.from, from_bal.sub(tx.value));
-            const nb = try self.loadBalance(new_address);
-            try self.storeBalance(new_address, nb.add(tx.value));
-        }
-        const ok = try self.runSubContext(tx.data, new_address, tx.from, tx.value, &[_]u8{}, false, self.gas);
-        if (ok) {
-            if (self.accounts.getPtr(new_address)) |acct| {
-                if (acct.code.len > 0) self.allocator.free(acct.code);
-                acct.code = try self.allocator.dupe(u8, self.return_data);
-            }
-        }
+        const ok = try self.createContract(new_address, tx.data, tx.value, from_bal, 0);
         self.applyRefund();
         return ok;
+    }
+
+    pub fn chargeInitCode(self: *EVM, size: u64, hash_word_gas: u64) !void {
+        if (size > 49_152) return error.OutOfGas;
+        try self.consumeGas(((size + 31) / 32) * (2 + hash_word_gas));
+    }
+
+    pub fn bumpNonce(self: *EVM, address: [20]u8) !u64 {
+        const key = StateKey.nonceOf(address);
+        try self.noteRead(key);
+        const acct = try self.getOrCreateAccount(address);
+        const old = acct.nonce;
+        try self.journal.append(self.allocator, .{ .key = key, .old = BigInt.init(old) });
+        try self.noteWrite(key);
+        acct.nonce += 1;
+        return old;
+    }
+
+    /// The creator's nonce has already advanced. Only the child's changes
+    /// unwind on failure, including the endowment and constructor writes.
+    pub fn createContract(self: *EVM, address: [20]u8, init_code: []const u8, value: BigInt, sender_balance: BigInt, reserved: u64) !bool {
+        const code_key = StateKey.codeOf(address);
+        try self.noteRead(code_key);
+        try self.noteRead(StateKey.nonceOf(address));
+        if (self.accounts.get(address)) |acct| {
+            if (acct.nonce != 0 or acct.code.len != 0) {
+                try self.consumeGas(self.gas - reserved);
+                return false;
+            }
+        }
+
+        const marker = self.journal.items.len;
+        const refund = self.gas_refund;
+        var deployed = false;
+        defer if (!deployed) {
+            self.revertTo(marker);
+            self.gas_refund = refund;
+        };
+
+        _ = try self.bumpNonce(address);
+        const sender = self.current_address;
+        if (!value.isZero()) {
+            try self.storeBalance(sender, sender_balance.sub(value));
+            const balance = try self.loadBalance(address);
+            try self.storeBalance(address, balance.add(value));
+        }
+        if (!try self.runSubContext(init_code, address, sender, value, &.{}, false, self.gas - reserved)) return false;
+
+        const code = self.return_data;
+        self.return_data = &.{};
+        errdefer self.allocator.free(code);
+        const remaining = self.gas - reserved;
+        if (code.len > 24_576 or (code.len != 0 and code[0] == 0xef) or code.len * 200 > remaining) {
+            try self.consumeGas(remaining);
+            self.allocator.free(code);
+            return false;
+        }
+        try self.consumeGas(code.len * 200);
+        try self.noteWrite(code_key);
+        try self.journal.append(self.allocator, .{ .key = code_key, .old = BigInt.zero() });
+        self.accounts.getPtr(address).?.code = code;
+        deployed = true;
+        return true;
     }
 
     fn getOrCreateAccount(self: *EVM, address: [20]u8) !*Account {
@@ -1360,11 +1410,11 @@ pub fn main() !void {
     const bytecode = &[_]u8{ 0x60, 0x03, 0x60, 0x04, 0x01, 0x60, 0x02, 0x02, 0x00 }; // PUSH1 3, PUSH1 4, ADD, PUSH1 2, MUL, STOP
     evm.code = bytecode;
     evm.pc = 0;
-    
+
     try evm.execute();
 
     std.debug.print("Execution completed successfully\n", .{});
-    
+
     // Print the result of our computation
     if (evm.stack.pop()) |result| {
         std.debug.print("Result: {d}\n", .{result.data[0]});

@@ -183,10 +183,6 @@ jobs:
     name: JavaScript Bindings
     runs-on: ubuntu-latest
     needs: build
-    # Skipped until the bindings move off the unmaintained ffi-napi package
-    # and gain a real test suite. Set the repository variable
-    # ZIGEVM_JS_BINDINGS=true to run it. Tracked in the issue tracker.
-    if: ${{ vars.ZIGEVM_JS_BINDINGS == 'true' }}
 
     steps:
       - name: Checkout
@@ -202,7 +198,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: "22"
+          node-version: "lts/*"
 
       - name: Build library
         run: zig build lib -Doptimize=ReleaseFast

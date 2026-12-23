@@ -6,7 +6,7 @@
   "types": "lib/index.d.ts",
   "scripts": {
     "test": "node test/test.js",
-    "build": "tsc"
+    "build": "tsc --noEmit lib/index.d.ts"
   },
   "keywords": [
     "ethereum",
@@ -30,9 +30,7 @@
     "node": ">=14.0.0"
   },
   "dependencies": {
-    "ffi-napi": "^4.0.3",
-    "ref-napi": "^3.0.3",
-    "ref-struct-napi": "^1.1.1"
+    "koffi": "^3.5.1"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",

@@ -233,6 +233,7 @@ pub const EVM = struct {
     memory: Memory,
     pc: usize,
     gas: u64,
+    unsupported_opcode: ?u8 = null,
     gas_limit: u64,
     gas_used: u64,
     code: []const u8,
@@ -370,6 +371,7 @@ pub const EVM = struct {
         self.pc = 0;
         self.gas = gas;
         self.gas_limit = gas;
+        self.unsupported_opcode = null;
         self.gas_used = 0;
         self.stop_execution = false;
         self.execution_reverted = false;
@@ -485,24 +487,18 @@ pub const EVM = struct {
             .SHA3 => 30, // Base cost, additional cost per word
 
             // Environmental operations
-            .ADDRESS, .ORIGIN, .CALLER, .GASPRICE, .TIMESTAMP, .NUMBER,
-            .DIFFICULTY, .GASLIMIT, .CHAINID, .BASEFEE => 2,
+            .ADDRESS, .ORIGIN, .CALLER, .GASPRICE, .TIMESTAMP, .NUMBER, .DIFFICULTY, .GASLIMIT, .CHAINID, .BASEFEE => 2,
             .BALANCE => 0, // EIP-2929 cold/warm cost charged in-opcode
             .EXTCODESIZE, .EXTCODEHASH, .EXTCODECOPY => 0, // EIP-2929 account access charged in-opcode
             .SELFBALANCE => 5,
 
             // Stack operations
             .POP => 2,
-            .PUSH1, .PUSH2, .PUSH3, .PUSH4, .PUSH5, .PUSH6, .PUSH7, .PUSH8,
-            .PUSH9, .PUSH10, .PUSH11, .PUSH12, .PUSH13, .PUSH14, .PUSH15, .PUSH16,
-            .PUSH17, .PUSH18, .PUSH19, .PUSH20, .PUSH21, .PUSH22, .PUSH23, .PUSH24,
-            .PUSH25, .PUSH26, .PUSH27, .PUSH28, .PUSH29, .PUSH30, .PUSH31, .PUSH32 => 3,
+            .PUSH1, .PUSH2, .PUSH3, .PUSH4, .PUSH5, .PUSH6, .PUSH7, .PUSH8, .PUSH9, .PUSH10, .PUSH11, .PUSH12, .PUSH13, .PUSH14, .PUSH15, .PUSH16, .PUSH17, .PUSH18, .PUSH19, .PUSH20, .PUSH21, .PUSH22, .PUSH23, .PUSH24, .PUSH25, .PUSH26, .PUSH27, .PUSH28, .PUSH29, .PUSH30, .PUSH31, .PUSH32 => 3,
 
-            .DUP1, .DUP2, .DUP3, .DUP4, .DUP5, .DUP6, .DUP7, .DUP8,
-            .DUP9, .DUP10, .DUP11, .DUP12, .DUP13, .DUP14, .DUP15, .DUP16 => 3,
+            .DUP1, .DUP2, .DUP3, .DUP4, .DUP5, .DUP6, .DUP7, .DUP8, .DUP9, .DUP10, .DUP11, .DUP12, .DUP13, .DUP14, .DUP15, .DUP16 => 3,
 
-            .SWAP1, .SWAP2, .SWAP3, .SWAP4, .SWAP5, .SWAP6, .SWAP7, .SWAP8,
-            .SWAP9, .SWAP10, .SWAP11, .SWAP12, .SWAP13, .SWAP14, .SWAP15, .SWAP16 => 3,
+            .SWAP1, .SWAP2, .SWAP3, .SWAP4, .SWAP5, .SWAP6, .SWAP7, .SWAP8, .SWAP9, .SWAP10, .SWAP11, .SWAP12, .SWAP13, .SWAP14, .SWAP15, .SWAP16 => 3,
 
             // Memory operations
             .MLOAD, .MSTORE, .MSTORE8 => 3,
@@ -1034,7 +1030,10 @@ pub const EVM = struct {
 
             self.pc += 1;
 
-            const impl = self.opcodes.get(opcode) orelse return error.UnknownOpcode;
+            const impl = self.opcodes.get(opcode) orelse {
+                self.unsupported_opcode = @intFromEnum(opcode);
+                return error.UnknownOpcode;
+            };
             try impl.execute(self);
 
             if (opcode == .STOP) break;
@@ -1360,11 +1359,11 @@ pub fn main() !void {
     const bytecode = &[_]u8{ 0x60, 0x03, 0x60, 0x04, 0x01, 0x60, 0x02, 0x02, 0x00 }; // PUSH1 3, PUSH1 4, ADD, PUSH1 2, MUL, STOP
     evm.code = bytecode;
     evm.pc = 0;
-    
+
     try evm.execute();
 
     std.debug.print("Execution completed successfully\n", .{});
-    
+
     // Print the result of our computation
     if (evm.stack.pop()) |result| {
         std.debug.print("Result: {d}\n", .{result.data[0]});

@@ -89,3 +89,32 @@ perf script | stackcollapse-perf.pl | flamegraph.pl > flame.svg
 If you publish a number measured with this code, include the commit, the
 exact command, `-Doptimize` mode, CPU model and core count, OS, and Zig
 version, and say whether the transactions shared state.
+
+## Ipsilon state-test benchmarks
+
+Use Zig 0.15.2 from the repository root. The fetch script downloads
+[ipsilon/evm-benchmarks](https://github.com/ipsilon/evm-benchmarks/tree/d8b88f4046a87d6b902378cef752591f95427b43)
+at evmone's pinned revision into a Git-ignored directory. After that the
+run works offline. No cross-EVM comparison is claimed.
+
+```sh
+./scripts/fetch-evm-benchmarks.sh
+zig build state-test -Doptimize=ReleaseFast -- --bench 10 benchmarks/evm-benchmarks/benchmarks
+```
+
+The second command walks both `main/` and `micro/`. Append `/main`, `/micro`
+or a relative JSON filename to select a subset. Each `London[i]` identifies
+an entry in `post.London` and selects its data, gas and value by index.
+
+The runner checks execution and the expected state root once, then reports
+the median wall time in nanoseconds for N fresh transaction executions.
+File I/O, JSON parsing, pre-state setup and root checks are outside the timed
+region. An executed unknown opcode prints `unsupported` with its byte and skips
+timing. A `mismatch` still gets a timing for diagnosis. Mismatches and harness
+errors produce a nonzero exit after the directory run.
+
+The root check covers this suite's two accounts with distinct first trie
+nibbles, at most one nonzero storage slot per account and gas price equal
+to base fee. It charges calldata
+and burns the sender's gas fee using the interpreter's gas accounting.
+Gas inaccuracies can therefore cause a mismatch even when execution succeeds.

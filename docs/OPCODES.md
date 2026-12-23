@@ -6,8 +6,8 @@ Complete list of EVM opcodes implemented in Zig EVM.
 
 | Metric | Value |
 |--------|-------|
-| **Total Implemented** | 141 opcodes |
-| **Coverage** | Up to London/Paris; Shanghai and Cancun opcodes (`PUSH0`, `TLOAD`, `TSTORE`, `MCOPY`, `BLOBHASH`, `BLOBBASEFEE`) and `SELFDESTRUCT` are missing |
+| **Total Implemented** | 143 opcodes |
+| **Coverage** | London/Paris plus Cancun transient storage. Other Shanghai and Cancun opcodes (`PUSH0`, `MCOPY`, `BLOBHASH`, `BLOBBASEFEE`) and `SELFDESTRUCT` are missing |
 | **Status** | Prototype: unit-tested, not yet run against the official Ethereum test suites |
 
 ## Opcode Categories
@@ -106,6 +106,18 @@ Complete list of EVM opcodes implemented in Zig EVM.
 | GAS | 0x5a | Gas remaining | ✅ |
 | JUMPDEST | 0x5b | Jump destination | ✅ |
 
+### Cancun transient storage (EIP-1153)
+
+| Opcode | Hex | Description | Status |
+|--------|-----|-------------|--------|
+| TLOAD | 0x5c | Read a transient slot, defaulting to zero | ✅ |
+| TSTORE | 0x5d | Write a transient slot | ✅ |
+
+Both instructions cost 100 gas, with no cold surcharge or refund. Transient
+slots belong to the executing contract and last only for the current transaction.
+Reverting a call restores its previous values. Static calls allow `TLOAD` and
+reject `TSTORE`. Transient accesses stay out of Block-STM read and write sets.
+
 ### Push Operations (0x60 - 0x7f)
 
 All 32 PUSH opcodes are implemented:
@@ -168,13 +180,13 @@ All 16 SWAP opcodes are implemented:
 | Cryptographic | 1 | 1 | 100% |
 | Environmental | 16 | 16 | 100% |
 | Block | 9 | 9 | 100% |
-| Stack/Memory/Storage | 12 | 12 | 100% |
+| Stack/Memory/Storage | 14 | 14 | 100% |
 | Push | 32 | 32 | 100% |
 | Dup | 16 | 16 | 100% |
 | Swap | 16 | 16 | 100% |
 | Logging | 5 | 5 | 100% |
 | System | 8 | 10 | 80% |
-| **Total** | **141** | **143** | **99%** |
+| **Total** | **143** | **145** | **99%** |
 
 ### Not Implemented
 

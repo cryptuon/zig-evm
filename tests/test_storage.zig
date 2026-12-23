@@ -198,3 +198,44 @@ test "SSTORE with large key and value" {
     const result_bytes = result.toBytes();
     try expect(result_bytes[0] == 0xAB);
 }
+
+test "TSTORE and TLOAD cost 100 gas each and reset between transactions" {
+    var evm = try EVM.init(std.testing.allocator);
+    defer evm.deinit();
+    const address = evm.current_address;
+    evm.resetForExecution(&.{ 0x5d, 0x5c }, address, 1000);
+    try evm.stack.push(evm.allocator, BigInt.init(1)); // TLOAD slot
+    try evm.stack.push(evm.allocator, BigInt.init(42));
+    try evm.stack.push(evm.allocator, BigInt.init(1));
+    try evm.execute();
+    try expect(evm.gas_used == 200);
+    try expect(evm.stack.pop().?.eq(BigInt.init(42)));
+    try expect(evm.gas_refund == 0);
+    try expect(evm.warm_slots.count() == 0);
+
+    evm.resetForExecution(&.{0x5c}, address, 1000);
+    try evm.stack.push(evm.allocator, BigInt.init(1));
+    try evm.execute();
+    try expect(evm.gas_used == 100);
+    try expect(evm.stack.pop().?.isZero());
+}
+
+test "transient writes follow call ownership, revert and static restrictions" {
+    var evm = try EVM.init(std.testing.allocator);
+    defer evm.deinit();
+    const address = evm.current_address;
+    const other = [_]u8{0xab} ** 20;
+    const store = &[_]u8{ 0x60, 42, 0x60, 1, 0x5d };
+    const overwrite = &[_]u8{ 0x60, 99, 0x60, 1, 0x5d };
+    const revert = &[_]u8{ 0x60, 0, 0x60, 0, 0xfd };
+    const load = &[_]u8{ 0x60, 1, 0x5c };
+    evm.resetForExecution(load, address, 100_000);
+
+    try expect(try evm.runSubContext(store, address, address, BigInt.zero(), &.{}, false, evm.gas));
+    try expect(!try evm.runSubContext(overwrite ++ revert, address, address, BigInt.zero(), &.{}, false, evm.gas));
+    try expect(!try evm.runSubContext(overwrite, address, address, BigInt.zero(), &.{}, true, evm.gas));
+    try expect(try evm.runSubContext(load, address, address, BigInt.zero(), &.{}, true, evm.gas));
+    try expect(try evm.runSubContext(overwrite, other, address, BigInt.zero(), &.{}, false, evm.gas));
+    try evm.execute();
+    try expect(evm.stack.pop().?.eq(BigInt.init(42)));
+}

@@ -230,12 +230,17 @@ test "transient writes follow call ownership, revert and static restrictions" {
     const revert = &[_]u8{ 0x60, 0, 0x60, 0, 0xfd };
     const load = &[_]u8{ 0x60, 1, 0x5c };
     evm.resetForExecution(load, address, 100_000);
+    // Give each sub-call its own budget: an exceptional halt (the static
+    // TSTORE) burns all gas forwarded to that frame, not the whole transaction.
+    const frame_gas = 10_000;
 
-    try expect(try evm.runSubContext(store, address, address, BigInt.zero(), &.{}, false, evm.gas));
-    try expect(!try evm.runSubContext(overwrite ++ revert, address, address, BigInt.zero(), &.{}, false, evm.gas));
-    try expect(!try evm.runSubContext(overwrite, address, address, BigInt.zero(), &.{}, true, evm.gas));
-    try expect(try evm.runSubContext(load, address, address, BigInt.zero(), &.{}, true, evm.gas));
-    try expect(try evm.runSubContext(overwrite, other, address, BigInt.zero(), &.{}, false, evm.gas));
+    try expect(try evm.runSubContext(store, address, address, BigInt.zero(), &.{}, false, frame_gas));
+    try expect(!try evm.runSubContext(overwrite ++ revert, address, address, BigInt.zero(), &.{}, false, frame_gas));
+    const gas_before_static = evm.gas;
+    try expect(!try evm.runSubContext(overwrite, address, address, BigInt.zero(), &.{}, true, frame_gas));
+    try expect(gas_before_static - evm.gas == frame_gas);
+    try expect(try evm.runSubContext(load, address, address, BigInt.zero(), &.{}, true, frame_gas));
+    try expect(try evm.runSubContext(overwrite, other, address, BigInt.zero(), &.{}, false, frame_gas));
     try evm.execute();
     try expect(evm.stack.pop().?.eq(BigInt.init(42)));
 }

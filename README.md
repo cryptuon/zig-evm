@@ -41,15 +41,16 @@ rather than a new network.
 
 **Research prototype.** The interpreter passes its own unit tests and a small
 set of built-in vectors, but it does not yet run the official Ethereum test
-suites, lacks Shanghai/Cancun opcodes such as `PUSH0` and
-`MCOPY`, and has not been audited. There is no wall-clock benchmark of parallel
+suites, lacks Shanghai/Cancun opcodes such as `PUSH0`, `MCOPY` and
+`SELFDESTRUCT` (Cancun's `TLOAD`/`TSTORE` are implemented), and has not been
+audited. There is no wall-clock benchmark of parallel
 against sequential execution yet, so this README makes no speedup claim; see
 [Performance](#performance).
 
 | | |
 |---|---|
-| **Works** | Interpreter with about 140 opcodes, 256-bit arithmetic, EIP-2929 gas and EIP-3529 refunds, nested calls; precompiles 0x01-0x09; single-threaded Block-STM reference executor on real bytecode; conflict-structure reports; C ABI with Python and Rust bindings (tested in CI on Linux, macOS and Windows) |
-| **In progress** | Conformance against the official Ethereum tests; experimental wave schedulers; JavaScript bindings (not run in CI) |
+| **Works** | Interpreter with about 140 opcodes including `TLOAD`/`TSTORE` (EIP-1153), 256-bit arithmetic, EIP-2929 gas and EIP-3529 refunds, intrinsic transaction gas (calldata, creation, access lists, warm coinbase, Prague floor, Osaka cap), exceptional halts that consume the frame's gas, nested calls; precompiles 0x01-0x09; single-threaded Block-STM reference executor on real bytecode; conflict-structure reports; C ABI with Python and Rust bindings (tested in CI on Linux, macOS and Windows) |
+| **In progress** | Conformance against the official Ethereum tests; experimental wave schedulers; memory-expansion gas in every memory-touching opcode ([#30](https://github.com/cryptuon/zig-evm/issues/30)); CREATE/CREATE2 code-deposit gas, size limits and collision rules ([#33](https://github.com/cryptuon/zig-evm/issues/33)); `SELFDESTRUCT` with EIP-6780 semantics ([#26](https://github.com/cryptuon/zig-evm/issues/26)); JavaScript bindings (not run in CI, [#14](https://github.com/cryptuon/zig-evm/issues/14)) |
 | **Planned** | Shanghai/Cancun opcodes (`PUSH0` first), multi-threaded Block-STM scheduler and a reproducible parallel-vs-sequential benchmark, differential fuzzing, independent audit, versioned ABI ([Roadmap](ROADMAP.md)) |
 
 **Token:** none. This project has no token, and none is planned.
@@ -121,17 +122,22 @@ execution and batch execution to the language bindings. See
 |---|---|---|
 | Interpreter, about 140 opcodes (arithmetic, bitwise, stack, memory, storage, control flow, logs, Keccak-256) | ✅ works | [`src/opcodes/`](src/opcodes/), [`docs/OPCODES.md`](docs/OPCODES.md) |
 | 256-bit arithmetic with modular and signed operations | ✅ works | [`src/bigint.zig`](src/bigint.zig) |
-| Gas metering: static costs, EIP-2929 warm/cold access, EIP-3529 refunds | ✅ works | [`src/main.zig`](src/main.zig) |
+| Gas metering: static costs, EIP-2929 warm/cold access, EIP-3529 refunds; exceptional halts consume all gas given to the frame | ✅ works | [`src/main.zig`](src/main.zig) |
 | Nested calls: CALL, DELEGATECALL, STATICCALL, CREATE, CREATE2 | ✅ works | [`src/call_frame.zig`](src/call_frame.zig) |
+| Intrinsic transaction gas: calldata, contract creation, EIP-2930 access lists, warm coinbase, Prague calldata floor, Osaka gas-limit cap | ✅ works | [Transaction gas](#transaction-gas) |
+| Transient storage: `TLOAD`/`TSTORE` (EIP-1153) | ✅ works | [`src/opcodes/tload.zig`](src/opcodes/tload.zig), [`src/opcodes/tstore.zig`](src/opcodes/tstore.zig) |
+| Memory-expansion gas in every memory-touching opcode | 🚧 in progress | [#30](https://github.com/cryptuon/zig-evm/issues/30) |
+| CREATE/CREATE2 code-deposit gas, size limits, `0xEF` prefix, nonce and collision rules | 🚧 in progress | [#33](https://github.com/cryptuon/zig-evm/issues/33) |
 | Precompiles 0x01-0x09 (ecrecover, SHA-256, RIPEMD-160, identity, modexp, BN254 add/mul/pairing, BLAKE2f) | ✅ works | [`src/precompiles.zig`](src/precompiles.zig) |
 | Block-STM reference executor (single-threaded, deterministic) | ✅ works | [`src/block_stm.zig`](src/block_stm.zig), [`src/evm_block.zig`](src/evm_block.zig) |
 | Conflict-structure reports (synthetic blocks and real access traces) | ✅ works | [Performance](#performance) |
 | JSON state-test replay | ✅ works | [`src/state_test.zig`](src/state_test.zig) |
 | C ABI with Python and Rust bindings | ✅ works | [`docs/FFI.md`](docs/FFI.md), [`docs/BINDINGS.md`](docs/BINDINGS.md) |
 | Wave schedulers and FFI batch executor | 🚧 in progress | [`src/parallel_optimized.zig`](src/parallel_optimized.zig), [`src/batch_executor.zig`](src/batch_executor.zig) |
-| JavaScript bindings (`ffi-napi`, not run in CI) | 🚧 in progress | [`bindings/js`](bindings/js) |
+| JavaScript bindings (`ffi-napi`, not run in CI; move to Koffi tracked in [#14](https://github.com/cryptuon/zig-evm/issues/14)) | 🚧 in progress | [`bindings/js`](bindings/js) |
 | Official Ethereum execution-spec and state tests | 🚧 in progress | [Limitations](#limitations) |
-| Shanghai/Cancun opcodes (`PUSH0`, `MCOPY`, blob opcodes), `SELFDESTRUCT` | 📋 planned | [Roadmap](ROADMAP.md) |
+| `SELFDESTRUCT` with EIP-6780 semantics | 🚧 in progress | [#26](https://github.com/cryptuon/zig-evm/issues/26) |
+| Shanghai/Cancun opcodes (`PUSH0`, `MCOPY`, blob opcodes) | 📋 planned | [Roadmap](ROADMAP.md) |
 | Multi-threaded Block-STM and a reproducible parallel benchmark | 📋 planned | [Roadmap](ROADMAP.md) |
 
 Bytecode compiled by a recent `solc` uses `PUSH0` and currently fails with

@@ -13,9 +13,7 @@
  * console.log('Gas used:', result.gasUsed);
  */
 
-const ffi = require('ffi-napi');
-const ref = require('ref-napi');
-const StructType = require('ref-struct-napi');
+const koffi = require('koffi');
 const path = require('path');
 const os = require('os');
 
@@ -23,18 +21,14 @@ const os = require('os');
 // Type Definitions
 // ============================================================
 
-const voidPtr = ref.refType(ref.types.void);
-const uint8Ptr = ref.refType(ref.types.uint8);
-
-// EVMResult structure
-const EVMResultStruct = StructType({
-  success: ref.types.bool,
-  error_code: ref.types.int32,
-  gas_used: ref.types.uint64,
-  gas_remaining: ref.types.uint64,
-  return_data: uint8Ptr,
-  return_data_len: ref.types.size_t,
-  reverted: ref.types.bool,
+const EVMResultStruct = koffi.struct({
+  success: 'bool',
+  error_code: 'int32_t',
+  gas_used: 'uint64_t',
+  gas_remaining: 'uint64_t',
+  return_data: 'uint8_t *',
+  return_data_len: 'size_t',
+  reverted: 'bool',
 });
 
 // ============================================================
@@ -103,7 +97,7 @@ function findLibrary() {
 
   for (const candidate of candidates) {
     try {
-      return ffi.Library(candidate, {});
+      return koffi.load(candidate);
     } catch (e) {
       // Continue trying
     }
@@ -116,18 +110,20 @@ function findLibrary() {
 let lib;
 function getLib() {
   if (!lib) {
-    const libPath = findLibrary();
-    lib = ffi.Library(typeof libPath === 'string' ? libPath : null, {
+    const native = findLibrary();
+    const voidPtr = 'void *';
+    const uint8Ptr = 'uint8_t *';
+    const signatures = {
       // Lifecycle
       evm_create: [voidPtr, []],
       evm_destroy: ['void', [voidPtr]],
       evm_reset: ['void', [voidPtr]],
 
       // Configuration
-      evm_set_gas_limit: ['void', [voidPtr, 'uint64']],
-      evm_set_block_number: ['void', [voidPtr, 'uint64']],
-      evm_set_timestamp: ['void', [voidPtr, 'uint64']],
-      evm_set_chain_id: ['void', [voidPtr, 'uint64']],
+      evm_set_gas_limit: ['void', [voidPtr, 'uint64_t']],
+      evm_set_block_number: ['void', [voidPtr, 'uint64_t']],
+      evm_set_timestamp: ['void', [voidPtr, 'uint64_t']],
+      evm_set_chain_id: ['void', [voidPtr, 'uint64_t']],
       evm_set_coinbase: ['void', [voidPtr, uint8Ptr]],
       evm_set_address: ['void', [voidPtr, uint8Ptr]],
       evm_set_caller: ['void', [voidPtr, uint8Ptr]],
@@ -135,17 +131,17 @@ function getLib() {
       evm_set_value: ['void', [voidPtr, uint8Ptr]],
 
       // Account management
-      evm_set_balance: ['int32', [voidPtr, uint8Ptr, uint8Ptr]],
-      evm_set_code: ['int32', [voidPtr, uint8Ptr, uint8Ptr, 'size_t']],
-      evm_set_storage: ['int32', [voidPtr, uint8Ptr, uint8Ptr, uint8Ptr]],
-      evm_get_storage: ['int32', [voidPtr, uint8Ptr, uint8Ptr, uint8Ptr]],
+      evm_set_balance: ['int32_t', [voidPtr, uint8Ptr, uint8Ptr]],
+      evm_set_code: ['int32_t', [voidPtr, uint8Ptr, uint8Ptr, 'size_t']],
+      evm_set_storage: ['int32_t', [voidPtr, uint8Ptr, uint8Ptr, uint8Ptr]],
+      evm_get_storage: ['int32_t', [voidPtr, uint8Ptr, uint8Ptr, uint8Ptr]],
 
       // Execution
       evm_execute: [EVMResultStruct, [voidPtr, uint8Ptr, 'size_t', uint8Ptr, 'size_t']],
 
       // Results
-      evm_gas_used: ['uint64', [voidPtr]],
-      evm_gas_remaining: ['uint64', [voidPtr]],
+      evm_gas_used: ['uint64_t', [voidPtr]],
+      evm_gas_remaining: ['uint64_t', [voidPtr]],
       evm_return_data_len: ['size_t', [voidPtr]],
       evm_return_data_copy: ['size_t', [voidPtr, uint8Ptr, 'size_t']],
 
@@ -164,8 +160,13 @@ function getLib() {
       evm_memory_copy: ['size_t', [voidPtr, 'size_t', uint8Ptr, 'size_t']],
 
       // Version
-      evm_version: ['string', []],
-    });
+      evm_version: ['str', []],
+    };
+    const functions = {};
+    for (const [name, [result, args]] of Object.entries(signatures)) {
+      functions[name] = native.func(name, result, args);
+    }
+    lib = functions;
   }
   return lib;
 }
@@ -223,7 +224,7 @@ class EVM {
   constructor() {
     this._lib = getLib();
     this._handle = this._lib.evm_create();
-    if (this._handle.isNull()) {
+    if (!this._handle) {
       throw new Error('Failed to create EVM instance');
     }
   }
@@ -232,7 +233,7 @@ class EVM {
    * Destroy the EVM instance
    */
   destroy() {
-    if (this._handle && !this._handle.isNull()) {
+    if (this._handle) {
       this._lib.evm_destroy(this._handle);
       this._handle = null;
     }
@@ -419,20 +420,13 @@ class EVM {
       calldata.length
     );
 
-    // Copy return data
-    let returnData = Buffer.alloc(0);
-    if (result.return_data_len > 0 && !result.return_data.isNull()) {
-      returnData = Buffer.alloc(result.return_data_len);
-      result.return_data.copy(returnData, 0, 0, result.return_data_len);
-    }
-
     return {
       success: result.success,
       errorCode: result.error_code,
       errorName: ErrorNames[result.error_code] || 'Unknown',
-      gasUsed: result.gas_used,
-      gasRemaining: result.gas_remaining,
-      returnData,
+      gasUsed: BigInt(result.gas_used),
+      gasRemaining: BigInt(result.gas_remaining),
+      returnData: this.getReturnData(),
       reverted: result.reverted,
     };
   }
@@ -444,7 +438,7 @@ class EVM {
    * @returns {bigint}
    */
   get gasUsed() {
-    return this._lib.evm_gas_used(this._handle);
+    return BigInt(this._lib.evm_gas_used(this._handle));
   }
 
   /**
@@ -452,7 +446,7 @@ class EVM {
    * @returns {bigint}
    */
   get gasRemaining() {
-    return this._lib.evm_gas_remaining(this._handle);
+    return BigInt(this._lib.evm_gas_remaining(this._handle));
   }
 
   /**

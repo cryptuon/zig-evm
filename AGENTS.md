@@ -23,9 +23,8 @@ Bindings (build the library first with `zig build lib`):
 ```sh
 cd bindings/rust && cargo test --release    # build.rs links ../../zig-out/lib, or set ZIGEVM_LIB_DIR
 pip install -e bindings/python              # ctypes wrapper; CI runs a SUB smoke test
+cd bindings/js && npm install && npm run build && npm test
 ```
-
-The JavaScript bindings (`bindings/js`, ffi-napi) are not run in CI.
 
 ## Layout
 

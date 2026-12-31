@@ -217,6 +217,8 @@ const OfficialTx = struct {
     gasPrice: ?[]const u8 = null,
     maxFeePerGas: ?[]const u8 = null,
     maxPriorityFeePerGas: []const u8 = "0",
+    // Official fixtures index access lists by the data index.
+    accessLists: ?[]const std.json.Value = null,
 };
 
 fn runIndexed(a: Allocator, evm: *EVM, unit: std.json.ObjectMap, idx: Indexes) !?[]const u8 {
@@ -237,6 +239,10 @@ fn runIndexed(a: Allocator, evm: *EVM, unit: std.json.ObjectMap, idx: Indexes) !
         const price = evm.base_fee.add(try bigFromHex(tx.maxPriorityFeePerGas));
         if (price.lt(evm.gas_price)) evm.gas_price = price;
     }
+    const access_list: []const main.AccessListEntry = if (tx.accessLists) |lists| blk: {
+        if (idx.data >= lists.len) return error.InvalidIndexes;
+        break :blk if (lists[idx.data] == .null) &.{} else try parseAccessList(a, lists[idx.data]);
+    } else &.{};
     _ = evm.executeTransaction(.{
         .from = try addrFromHex(tx.sender),
         .to = if (strip0x(tx.to).len == 0) null else try addrFromHex(tx.to),
@@ -244,6 +250,7 @@ fn runIndexed(a: Allocator, evm: *EVM, unit: std.json.ObjectMap, idx: Indexes) !
         .data = try bytesFromHex(a, tx.data[idx.data]),
         .gas_limit = try std.fmt.parseInt(u64, strip0x(tx.gasLimit[idx.gas]), 16),
         .gas_price = evm.gas_price,
+        .access_list = access_list,
     }) catch |err| return @errorName(err);
     return null;
 }
@@ -421,4 +428,19 @@ test "state_test: JSON commitments match revme for nonempty storage and logs" {
     var output = std.Io.Writer.Allocating.init(testing.allocator);
     defer output.deinit();
     try testing.expect(try writeOutcomes(testing.allocator, input, &output.writer));
+}
+
+test "JSON outcomes charge the indexed access list" {
+    const input =
+        \\{"al":{"pre":{"01":{"balance":"0x10"}},"transaction":{
+        \\"sender":"01","to":"02","gasLimit":["0x7530"],"data":["0x","0x"],"value":["0x00"],
+        \\"accessLists":[[],[{"address":"0x03","storageKeys":["0x05"]}]]},
+        \\"post":{"Cancun":[{"indexes":{"data":1,"gas":0,"value":0},"hash":"0x00"}]}}}
+    ;
+    var output = std.Io.Writer.Allocating.init(testing.allocator);
+    defer output.deinit();
+    _ = try writeOutcomes(testing.allocator, input, &output.writer);
+    const row = try std.json.parseFromSlice(std.json.Value, testing.allocator, std.mem.trimEnd(u8, output.written(), "\n"), .{});
+    defer row.deinit();
+    try testing.expectEqual(21_000 + 2_400 + 1_900, row.value.object.get("gasUsed").?.integer);
 }

@@ -6,7 +6,7 @@
   "types": "lib/index.d.ts",
   "scripts": {
     "test": "node test/test.js",
-    "build": "tsc --noEmit lib/index.d.ts"
+    "build": "tsc --noEmit --types node lib/index.d.ts"
   },
   "keywords": [
     "ethereum",

@@ -447,6 +447,18 @@ pub const EVM = struct {
     /// Restore the value of `key` to `value` directly (used when unwinding the
     /// journal on revert); does not itself journal.
     fn restoreState(self: *EVM, key: StateKey, value: BigInt) void {
+        // Nonces and deployed code live in accounts even with a versioned view.
+        if (key.tag == .nonce) {
+            self.accounts.getPtr(key.address).?.nonce = value.data[0];
+            return;
+        }
+        if (key.tag == .code) {
+            // Creation only installs code at an address with no prior code.
+            const acct = self.accounts.getPtr(key.address).?;
+            self.allocator.free(acct.code);
+            acct.code = &.{};
+            return;
+        }
         if (self.view) |v| {
             v.write(key, value) catch {};
             return;
@@ -1167,12 +1179,13 @@ pub const EVM = struct {
             _ = try self.accessAccount(entry.address);
             for (entry.storage_keys) |key| _ = try self.accessSlot(entry.address, key);
         }
+        // EIP-3860: creation transactions may carry at most 49152 bytes of init code.
+        if (tx.to == null and tx.data.len > 49_152) return error.OutOfGas;
 
         const from_bal = try self.loadBalance(tx.from);
         if (from_bal.lt(tx.value)) return error.InsufficientBalance;
 
-        const sender_nonce: u64 = if (self.accounts.get(tx.from)) |a| a.nonce else 0;
-        if (self.accounts.getPtr(tx.from)) |a| a.nonce += 1;
+        const sender_nonce = try self.bumpNonce(tx.from);
 
         // EIP-7623 sets a minimum total after refunds, leaving the full
         // execution budget above the standard intrinsic charge available.
@@ -1201,35 +1214,84 @@ pub const EVM = struct {
         // Contract-creation transaction: run tx.data as init code at the
         // CREATE address and adopt its RETURN data as the deployed code.
         const new_address = crypto.createAddress(tx.from, sender_nonce);
-        if (!try self.beginCreation(new_address)) return false;
-        if (!tx.value.isZero()) {
-            try self.storeBalance(tx.from, from_bal.sub(tx.value));
-            const nb = try self.loadBalance(new_address);
-            try self.storeBalance(new_address, nb.add(tx.value));
-        }
-        const ok = try self.runSubContext(tx.data, new_address, tx.from, tx.value, &[_]u8{}, false, self.gas);
-        if (ok) {
-            if (self.accounts.getPtr(new_address)) |acct| {
-                if (acct.code.len > 0) self.allocator.free(acct.code);
-                acct.code = try self.allocator.dupe(u8, self.return_data);
-            }
-            try self.finishDeletions();
-        } else {
-            self.revertTo(0);
-        }
+        _ = try self.accessAccount(new_address);
+        const ok = try self.createContract(new_address, tx.data, tx.value, from_bal, 0);
+        if (ok) try self.finishDeletions();
         return ok;
     }
 
-    pub fn beginCreation(self: *EVM, address: [20]u8) !bool {
+    pub fn chargeInitCode(self: *EVM, size: u64, hash_word_gas: u64) !void {
+        if (size > 49_152) return error.OutOfGas;
+        try self.consumeGas(((size + 31) / 32) * (2 + hash_word_gas));
+    }
+
+    pub fn bumpNonce(self: *EVM, address: [20]u8) !u64 {
+        const key = StateKey.nonceOf(address);
+        try self.noteRead(key);
+        const acct = try self.getOrCreateAccount(address);
+        const old = acct.nonce;
+        try self.journal.append(self.allocator, .{ .state = .{ .key = key, .old = BigInt.init(old) } });
+        try self.noteWrite(key);
+        acct.nonce += 1;
+        return old;
+    }
+
+    /// The creator's nonce has already advanced. Only the child's changes
+    /// unwind on failure, including the endowment and constructor writes.
+    /// A collision (code, a nonzero nonce, or an address already created in
+    /// this transaction) consumes the gas reserved for the child.
+    pub fn createContract(self: *EVM, address: [20]u8, init_code: []const u8, value: BigInt, sender_balance: BigInt, reserved: u64) !bool {
+        const code_key = StateKey.codeOf(address);
+        try self.noteRead(code_key);
+        try self.noteRead(StateKey.nonceOf(address));
         _ = try self.accessAccount(address);
         if (self.accounts.get(address)) |acct| {
-            if (acct.nonce != 0 or acct.code.len != 0 or self.created.contains(address)) return false;
-        } else {
+            if (acct.nonce != 0 or acct.code.len != 0 or self.created.contains(address)) {
+                try self.consumeGas(self.gas - reserved);
+                return false;
+            }
+        }
+
+        const marker = self.journal.items.len;
+        const refund = self.gas_refund;
+        var deployed = false;
+        defer if (!deployed) {
+            self.revertTo(marker);
+            self.gas_refund = refund;
+        };
+
+        // EIP-6780: record the creation so SELFDESTRUCT in this transaction
+        // can delete the account. Both entries unwind with the frame.
+        if (!self.accounts.contains(address)) {
             try self.journal.append(self.allocator, .{ .new_account = address });
             _ = try self.getOrCreateAccount(address);
         }
         try self.journal.append(self.allocator, .{ .created = address });
         try self.created.put(address, false);
+
+        _ = try self.bumpNonce(address);
+        const sender = self.current_address;
+        if (!value.isZero()) {
+            try self.storeBalance(sender, sender_balance.sub(value));
+            const balance = try self.loadBalance(address);
+            try self.storeBalance(address, balance.add(value));
+        }
+        if (!try self.runSubContext(init_code, address, sender, value, &.{}, false, self.gas - reserved)) return false;
+
+        const code = self.return_data;
+        self.return_data = &.{};
+        errdefer self.allocator.free(code);
+        const remaining = self.gas - reserved;
+        if (code.len > 24_576 or (code.len != 0 and code[0] == 0xef) or code.len * 200 > remaining) {
+            try self.consumeGas(remaining);
+            self.allocator.free(code);
+            return false;
+        }
+        try self.consumeGas(code.len * 200);
+        try self.noteWrite(code_key);
+        try self.journal.append(self.allocator, .{ .state = .{ .key = code_key, .old = BigInt.zero() } });
+        self.accounts.getPtr(address).?.code = code;
+        deployed = true;
         return true;
     }
 

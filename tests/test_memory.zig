@@ -166,3 +166,33 @@ test "Memory operations integration" {
         try expect(false);
     }
 }
+
+test "RETURNDATACOPY fails cleanly when offset + size overflows" {
+    var evm = try EVM.init(std.testing.allocator);
+    defer evm.deinit();
+    evm.return_data = try std.testing.allocator.dupe(u8, &[_]u8{ 1, 2, 3, 4 });
+    evm.code = &[_]u8{
+        0x60, 0x02, // PUSH1 2 (size)
+        0x67, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, // PUSH8 2^64-1 (offset)
+        0x60, 0x00, // PUSH1 0 (destOffset)
+        0x3e, // RETURNDATACOPY
+        0x00, // STOP
+    };
+    evm.pc = 0;
+    try std.testing.expectError(error.ReturnDataOutOfBounds, evm.execute());
+}
+
+test "RETURNDATACOPY fails cleanly when destOffset + size overflows" {
+    var evm = try EVM.init(std.testing.allocator);
+    defer evm.deinit();
+    evm.return_data = try std.testing.allocator.dupe(u8, &[_]u8{ 1, 2, 3, 4 });
+    evm.code = &[_]u8{
+        0x60, 0x02, // PUSH1 2 (size)
+        0x60, 0x00, // PUSH1 0 (offset)
+        0x67, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, // PUSH8 2^64-1 (destOffset)
+        0x3e, // RETURNDATACOPY
+        0x00, // STOP
+    };
+    evm.pc = 0;
+    try std.testing.expectError(error.OutOfGas, evm.execute());
+}

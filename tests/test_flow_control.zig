@@ -222,3 +222,72 @@ test "Complex flow control" {
     // No other values should be on stack
     try expect(evm.stack.pop() == null);
 }
+fn runCode(code: []const u8) !void {
+    var evm = try EVM.init(std.testing.allocator);
+    defer evm.deinit();
+    evm.code = code;
+    evm.pc = 0;
+    try evm.execute();
+}
+
+test "JUMP rejects a 0x5b byte inside PUSH data" {
+    // Byte 4 is 0x5b, but it is the immediate of the PUSH1 at byte 3.
+    const code = &[_]u8{
+        0x60, 0x04, // PUSH1 4
+        0x56, // JUMP
+        0x60, 0x5b, // PUSH1 0x5b
+        0x00, // STOP
+    };
+    try std.testing.expectError(error.InvalidJump, runCode(code));
+}
+
+test "JUMPI rejects a 0x5b byte inside PUSH data" {
+    const code = &[_]u8{
+        0x60, 0x01, // PUSH1 1 (condition)
+        0x60, 0x06, // PUSH1 6
+        0x57, // JUMPI
+        0x61, 0x5b, 0x5b, // PUSH2 0x5b5b (bytes 6 and 7 are data)
+        0x00, // STOP
+    };
+    try std.testing.expectError(error.InvalidJump, runCode(code));
+}
+
+test "JUMP and JUMPI land on a JUMPDEST that follows PUSH data" {
+    const code = &[_]u8{
+        0x60, 0x01, // PUSH1 1 (condition)
+        0x60, 0x08, // PUSH1 8
+        0x57, // JUMPI
+        0x61, 0x5b, 0x5b, // PUSH2 0x5b5b
+        0x5b, // JUMPDEST (byte 8)
+        0x60, 0x0d, // PUSH1 13
+        0x56, // JUMP
+        0xfe, // INVALID
+        0x5b, // JUMPDEST (byte 13)
+        0x00, // STOP
+    };
+    try runCode(code);
+}
+
+test "JUMP and JUMPI reject destinations with high bits set" {
+    // 2^64 + 11: the low limb points at the JUMPDEST at byte 11.
+    const jump_code = &[_]u8{
+        0x68, 0x01, 0, 0, 0, 0, 0, 0, 0, 0x0b, // PUSH9 2^64 + 11
+        0x56, // JUMP
+        0x5b, // JUMPDEST (byte 11)
+        0x00, // STOP
+    };
+    try std.testing.expectError(error.InvalidJump, runCode(jump_code));
+
+    // 2^248 + 37: the low limb points at the JUMPDEST at byte 37.
+    var jumpi_code = [_]u8{0} ** 41;
+    jumpi_code[0] = 0x60; // PUSH1 1 (condition)
+    jumpi_code[1] = 0x01;
+    jumpi_code[2] = 0x7f; // PUSH32
+    jumpi_code[3] = 0x01;
+    jumpi_code[34] = 0x25; // low byte: 37
+    jumpi_code[35] = 0x57; // JUMPI
+    jumpi_code[36] = 0x00; // STOP
+    jumpi_code[37] = 0x5b; // JUMPDEST (byte 37)
+    jumpi_code[38] = 0x00; // STOP
+    try std.testing.expectError(error.InvalidJump, runCode(&jumpi_code));
+}

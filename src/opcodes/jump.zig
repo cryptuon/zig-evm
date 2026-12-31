@@ -4,6 +4,7 @@ const std = @import("std");
 const EVM = @import("../main.zig").EVM;
 const OpcodeImpl = @import("../main.zig").OpcodeImpl;
 const Opcode = @import("../main.zig").Opcode;
+const isValidJumpDest = @import("jumpdest.zig").isValidJumpDest;
 
 pub fn getImpl() struct { code: u8, impl: OpcodeImpl } {
     return .{
@@ -16,18 +17,11 @@ pub fn getImpl() struct { code: u8, impl: OpcodeImpl } {
 
 fn execute(evm: *EVM) !void {
     if (evm.stack.pop()) |dest_bigint| {
-        // Convert BigInt destination to usize
-        const dest = @as(usize, @intCast(dest_bigint.data[0]));
-
-        // Validate jump destination
-        if (dest >= evm.code.len) {
+        // The destination must be a JUMPDEST instruction, not PUSH data.
+        if (!isValidJumpDest(evm.code, dest_bigint)) {
             return error.InvalidJump;
         }
-
-        // Validate that destination is a JUMPDEST (0x5b)
-        if (evm.code[dest] != 0x5b) {
-            return error.InvalidJump;
-        }
+        const dest: usize = @intCast(dest_bigint.data[0]);
 
         // Set program counter to jump destination
         evm.pc = dest;

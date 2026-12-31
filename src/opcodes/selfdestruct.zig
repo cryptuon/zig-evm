@@ -17,7 +17,9 @@ fn execute(evm: *main.EVM) !void {
     if (!to_self and !balance.isZero()) {
         try evm.noteRead(main.StateKey.codeOf(beneficiary));
         const prior = try evm.loadBalance(beneficiary);
-        if (prior.isZero() and !evm.accounts.contains(beneficiary)) try evm.consumeGas(25000);
+        // EIP-161: an account is empty when it has no balance, nonce or code.
+        const empty = prior.isZero() and if (evm.accounts.get(beneficiary)) |acct| acct.nonce == 0 and acct.code.len == 0 else true;
+        if (empty) try evm.consumeGas(25000);
         try evm.storeBalance(beneficiary, prior.add(balance));
     }
     // EIP-6780 burns a self-transfer only for a newly created contract.

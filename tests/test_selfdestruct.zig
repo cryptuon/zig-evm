@@ -40,6 +40,16 @@ test "SELFDESTRUCT retains existing code, nonce and storage and charges for a ne
     try expectEqual(0, evm.gas_refund);
 }
 
+test "SELFDESTRUCT charges for a beneficiary that exists but is empty" {
+    const evm = try setup(destroy);
+    defer evm.deinit();
+    try evm.storeBalance(recipient, BigInt.zero());
+    try expect(evm.accounts.contains(recipient));
+    evm.resetForExecution(destroy, contract, 100_000);
+    try evm.execute();
+    try expectEqual(3 + 5000 + 2600 + 25000, evm.gas_used);
+}
+
 test "SELFDESTRUCT cold then warm beneficiary and zero balance" {
     const evm = try setup(destroy);
     defer evm.deinit();

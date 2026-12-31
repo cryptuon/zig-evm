@@ -85,6 +85,7 @@ pub const Result = struct {
     gas: u64 = 0,
     checks: usize = 0,
     mismatches: usize = 0,
+    unsupported: ?u8 = null,
 };
 
 /// Run a state test against a fresh EVM and check the post-state. Mismatch
@@ -128,7 +129,14 @@ fn loadPre(allocator: Allocator, evm: *EVM, root: std.json.ObjectMap) !void {
 
 fn replay(allocator: Allocator, evm: *EVM, root: std.json.ObjectMap) !Result {
     var result = Result{};
-    // --- run transactions ---
+    try runTxs(allocator, evm, root, &result, false);
+    try checkPost(evm, root, &result);
+    return result;
+}
+
+/// Execute the fixture's transactions. With `stop_on_unsupported`, an executed
+/// unknown opcode ends the run and is reported instead of checked.
+fn runTxs(allocator: Allocator, evm: *EVM, root: std.json.ObjectMap, result: *Result, stop_on_unsupported: bool) !void {
     if (root.get("txs")) |txs_v| {
         for (txs_v.array.items) |tx_v| {
             const t = tx_v.object;
@@ -153,10 +161,15 @@ fn replay(allocator: Allocator, evm: *EVM, root: std.json.ObjectMap) !Result {
             };
             _ = evm.executeTransaction(tx) catch {}; // a failed/reverted tx still leaves committed state
             result.gas += evm.gas_used;
+            if (stop_on_unsupported and evm.unsupported_opcode != null) {
+                result.unsupported = evm.unsupported_opcode;
+                return;
+            }
         }
     }
+}
 
-    // --- check post-state ---
+fn checkPost(evm: *EVM, root: std.json.ObjectMap, result: *Result) !void {
     if (root.get("post")) |post_v| {
         var it = post_v.object.iterator();
         while (it.next()) |entry| {
@@ -197,6 +210,134 @@ fn replay(allocator: Allocator, evm: *EVM, root: std.json.ObjectMap) !Result {
             }
         }
     }
+}
+
+const London = struct {
+    tx: Transaction,
+    expected: [32]u8,
+};
+
+const Fixture = struct {
+    post: struct { London: []const Post },
+    transaction: struct {
+        sender: []const u8,
+        to: []const u8,
+        data: []const []const u8,
+        gasLimit: []const []const u8,
+        value: []const []const u8,
+        gasPrice: []const u8,
+    },
+    env: struct { currentBaseFee: []const u8 },
+};
+
+pub fn median(samples: []u64) u64 {
+    std.mem.sort(u64, samples, {}, std.sort.asc(u64));
+    const lo = samples[(samples.len - 1) / 2];
+    const hi = samples[samples.len / 2];
+    return lo + (hi - lo) / 2;
+}
+
+pub fn benchFile(allocator: Allocator, path: []const u8, bytes: []const u8, samples: []u64) !bool {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const parsed = try std.json.parseFromSliceLeaky(std.json.Value, a, bytes, .{});
+    if (parsed != .object or parsed.object.count() == 0) return error.InvalidFixture;
+    if (parsed.object.contains("txs")) {
+        return report(path, try measure(allocator, parsed.object, null, samples), samples);
+    }
+    var failed = false;
+    var it = parsed.object.iterator();
+    while (it.next()) |entry| {
+        const f = try std.json.parseFromValueLeaky(Fixture, a, entry.value_ptr.*, .{ .ignore_unknown_fields = true });
+        const t = f.transaction;
+        if (f.post.London.len == 0 or !entry.value_ptr.object.contains("pre")) return error.InvalidFixture;
+        // The entire gas price is burned in these London fixtures.
+        if (!(try bigFromHex(t.gasPrice)).eq(try bigFromHex(f.env.currentBaseFee))) return error.UnsupportedTip;
+        for (f.post.London, 0..) |post, i| {
+            const idx = post.indexes;
+            if (idx.data >= t.data.len or idx.gas >= t.gasLimit.len or idx.value >= t.value.len) return error.InvalidIndexes;
+            var london = London{
+                .tx = .{
+                    .from = try addrFromHex(t.sender),
+                    .to = try addrFromHex(t.to),
+                    .data = try bytesFromHex(a, t.data[idx.data]),
+                    .gas_limit = try std.fmt.parseInt(u64, strip0x(t.gasLimit[idx.gas]), 16),
+                    .value = try bigFromHex(t.value[idx.value]),
+                    .gas_price = try bigFromHex(t.gasPrice),
+                },
+                .expected = undefined,
+            };
+            if (strip0x(post.hash).len != 64) return error.InvalidRoot;
+            _ = try std.fmt.hexToBytes(&london.expected, strip0x(post.hash));
+            const label = try std.fmt.allocPrint(a, "{s} {s}/London[{d}]", .{ path, entry.key_ptr.*, i });
+            const result = try measure(allocator, entry.value_ptr.object, london, samples);
+            failed = report(label, result, samples) or failed;
+        }
+    }
+    return failed;
+}
+
+fn report(label: []const u8, result: Result, samples: []u64) bool {
+    if (result.unsupported) |op| {
+        std.debug.print("{s}: unsupported opcode 0x{x:0>2} (untimed)\n", .{ label, op });
+        return false;
+    }
+    const bad = result.mismatches != 0;
+    std.debug.print("{s}: {s} median {d} ns (n={d})\n", .{ label, if (bad) "mismatch" else "ok", median(samples), samples.len });
+    return bad;
+}
+
+fn measure(allocator: Allocator, root: std.json.ObjectMap, london: ?London, samples: []u64) !Result {
+    const result = try benchOnce(allocator, root, london, null);
+    if (result.unsupported != null) return result;
+    if (result.checks == 0) return error.NoPostChecks;
+    for (samples) |*elapsed| {
+        _ = try benchOnce(allocator, root, london, elapsed);
+    }
+    return result;
+}
+
+/// One fresh run. With `elapsed`, time only transaction execution and skip
+/// the checks; without it, check the post-state (or root) once.
+fn benchOnce(allocator: Allocator, root: std.json.ObjectMap, london: ?London, elapsed: ?*u64) !Result {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const evm = try EVM.init(allocator);
+    defer evm.deinit();
+    try loadPre(allocator, evm, root);
+
+    var timer = try std.time.Timer.start();
+    if (london) |case| {
+        const tx = case.tx;
+        evm.gas_price = tx.gas_price;
+        evm.base_fee = tx.gas_price;
+        // executeTransaction charges the full intrinsic cost, calldata included.
+        timer.reset();
+        const ok = try evm.executeTransaction(tx);
+        if (elapsed) |ns| {
+            ns.* = timer.read();
+            return .{};
+        }
+        if (evm.unsupported_opcode) |op| return .{ .unsupported = op };
+        // gasPrice equals the base fee in these fixtures, so the whole fee is burned.
+        const sender = evm.accounts.getPtr(tx.from) orelse return error.MissingSender;
+        sender.balance = sender.balance.sub(tx.gas_price.mul(BigInt.init(evm.gas_used)));
+        const actual = try roots.state(arena.allocator(), evm);
+        const matches = ok and std.mem.eql(u8, &actual, &case.expected);
+        if (!matches) std.debug.print("  expected {x} got {x} (success={})\n", .{ case.expected, actual, ok });
+        return .{ .checks = 1, .mismatches = @intFromBool(!matches) };
+    }
+
+    var result = Result{};
+    timer.reset();
+    try runTxs(arena.allocator(), evm, root, &result, elapsed == null);
+    if (elapsed) |ns| {
+        ns.* = timer.read();
+        return .{};
+    }
+    if (result.unsupported != null) return result;
+    try checkPost(evm, root, &result);
     return result;
 }
 
@@ -443,4 +584,49 @@ test "JSON outcomes charge the indexed access list" {
     const row = try std.json.parseFromSlice(std.json.Value, testing.allocator, std.mem.trimEnd(u8, output.written(), "\n"), .{});
     defer row.deinit();
     try testing.expectEqual(21_000 + 2_400 + 1_900, row.value.object.get("gasUsed").?.integer);
+}
+
+fn benchmark(a: Allocator, bytes: []const u8, times: []u64) !Result {
+    const parsed = try std.json.parseFromSlice(std.json.Value, a, bytes, .{});
+    defer parsed.deinit();
+    return measure(a, parsed.value.object, null, times);
+}
+
+test "state_test: benchmark checks once and reports only executed unknown opcodes" {
+    var times: [2]u64 = undefined;
+    const ok = try benchmark(testing.allocator, fixture, &times);
+    try testing.expectEqual(@as(usize, 3), ok.checks);
+    try testing.expectEqual(@as(usize, 0), ok.mismatches);
+    try testing.expectEqual(@as(usize, 1), (try benchmark(testing.allocator, fixture_bad, &times)).mismatches);
+    const unknown =
+        \\{"pre":{"01":{"code":"605f505e"}},"txs":[{"from":"02","to":"01"}],"post":{}}
+    ;
+    try testing.expectEqual(@as(?u8, 0x5e), (try benchmark(testing.allocator, unknown, &times)).unsupported);
+}
+
+test "state_test: benchmark median handles even and odd samples" {
+    var times = [_]u64{ 7, 1, 5, 3 };
+    try testing.expectEqual(@as(u64, 5), median(times[0..3]));
+    try testing.expectEqual(@as(u64, 4), median(&times));
+}
+
+test "state_test: London JUMPDEST_n0 checks the pinned state root and selects indexed data" {
+    // Compact form of the upstream micro fixture, with a decoy data entry.
+    const code = "7f" ++ "ff" ** 31 ++ "01" ++ "5b" ** 2047 ++ "60010180602157";
+    const json =
+        \\{"jump":{"env":{"currentBaseFee":"01"},"pre":{
+        \\"a94f5374fce5edbc8e2a8697c15331677e6ebf0b":{"balance":"3b9aca00"},
+        \\"be7c43a580000000000000000000000000000001":{"code":"
+    ++ code ++
+        \\"}},"transaction":{"sender":"a94f5374fce5edbc8e2a8697c15331677e6ebf0b",
+        \\"to":"be7c43a580000000000000000000000000000001","gasPrice":"01",
+        \\"data":["ff",""],"gasLimit":["3b9aca00"],"value":["00"]},
+        \\"post":{"London":[{"indexes":{"data":1,"gas":0,"value":0},
+        \\"hash":"0x88329f0c2b225d1a31edb6edbc1a361d995f3c6a54d81d931b8f51b8f75fe6ef"}]}}}
+    ;
+    var times: [1]u64 = undefined;
+    try testing.expect(!try benchFile(testing.allocator, "jump.json", json, &times));
+    const wrong = try std.mem.replaceOwned(u8, testing.allocator, json, "0x88329", "0x98329");
+    defer testing.allocator.free(wrong);
+    try testing.expect(try benchFile(testing.allocator, "jump.json", wrong, &times));
 }

@@ -43,3 +43,4 @@ __pycache__/
 bindings/rust/target/
 bindings/rust/Cargo.lock
 bindings/js/node_modules/
+/benchmarks/evm-benchmarks/

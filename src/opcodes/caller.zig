@@ -17,19 +17,11 @@ pub fn getImpl() struct { code: u8, impl: OpcodeImpl } {
 
 fn execute(evm: *EVM) !void {
     // Push the caller address onto the stack
-    var caller_value = BigInt.init(0);
-
-    // Convert 20-byte address to BigInt (store in lower 20 bytes)
-    for (0..20) |i| {
-        const byte_val = evm.caller_address[i];
-        const bit_pos = i * 8;
-        const word_idx = bit_pos / 64;
-        const bit_in_word = bit_pos % 64;
-
-        if (word_idx < 4) {
-            caller_value.data[word_idx] |= (@as(u64, byte_val) << @intCast(bit_in_word));
-        }
-    }
+    // An address is the low 20 bytes of the 256-bit word, big-endian (the
+    // layout BALANCE, EXTCODESIZE and CALL decode).
+    var word = [_]u8{0} ** 32;
+    @memcpy(word[12..32], &evm.caller_address);
+    const caller_value = BigInt.fromBytes(word);
 
     try evm.stack.push(evm.allocator, caller_value);
 }

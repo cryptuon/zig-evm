@@ -17,7 +17,7 @@ name = "zigevm"
 path = "src/lib.rs"
 
 [dependencies]
-thiserror = "1.0"
+thiserror = "2.0"
 
 [build-dependencies]
 cc = "1.0"

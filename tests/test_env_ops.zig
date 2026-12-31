@@ -285,3 +285,74 @@ test "SELFBALANCE: returns current contract balance" {
     try testing.expect(result.data[2] == 0);
     try testing.expect(result.data[3] == 0);
 }
+const identity_address = [20]u8{ 0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc };
+
+/// Runs `op` followed by `PUSH20 identity_address; EQ` and returns the
+/// opcode's own result and the EQ result.
+fn runAddressOpcode(op: u8, field: enum { current, caller, origin }) ![2]BigInt {
+    var evm = try EVM.init(testing.allocator);
+    defer evm.deinit();
+    switch (field) {
+        .current => evm.current_address = identity_address,
+        .caller => evm.caller_address = identity_address,
+        .origin => evm.origin_address = identity_address,
+    }
+
+    // op, DUP1, PUSH20 <address>, EQ, STOP
+    var code: [25]u8 = undefined;
+    code[0] = op;
+    code[1] = 0x80;
+    code[2] = 0x73;
+    @memcpy(code[3..23], &identity_address);
+    code[23] = 0x14;
+    code[24] = 0x00;
+    evm.code = &code;
+    evm.pc = 0;
+    try evm.execute();
+
+    const eq = evm.stack.pop().?;
+    const value = evm.stack.pop().?;
+    return .{ value, eq };
+}
+
+fn expectAddressWord(value: BigInt) !void {
+    var word = [_]u8{0} ** 32;
+    @memcpy(word[12..32], &identity_address);
+    try testing.expectEqual(BigInt.fromBytes(word).data, value.data);
+}
+
+test "ADDRESS equals the same address pushed with PUSH20" {
+    const r = try runAddressOpcode(0x30, .current);
+    try expectAddressWord(r[0]);
+    try testing.expectEqual(@as(u64, 1), r[1].data[0]);
+}
+
+test "CALLER equals the same address pushed with PUSH20" {
+    const r = try runAddressOpcode(0x33, .caller);
+    try expectAddressWord(r[0]);
+    try testing.expectEqual(@as(u64, 1), r[1].data[0]);
+}
+
+test "ORIGIN equals the same address pushed with PUSH20" {
+    const r = try runAddressOpcode(0x32, .origin);
+    try expectAddressWord(r[0]);
+    try testing.expectEqual(@as(u64, 1), r[1].data[0]);
+}
+
+test "ADDRESS result looks up the current account in BALANCE" {
+    var evm = try EVM.init(testing.allocator);
+    defer evm.deinit();
+    evm.current_address = identity_address;
+    try evm.accounts.put(identity_address, @import("../src/main.zig").Account{
+        .balance = BigInt.init(777),
+        .nonce = 0,
+        .code = &[_]u8{},
+        .storage = std.AutoHashMap(BigInt, BigInt).init(testing.allocator),
+    });
+
+    evm.code = &[_]u8{ 0x30, 0x31, 0x00 }; // ADDRESS, BALANCE, STOP
+    evm.pc = 0;
+    try evm.execute();
+
+    try testing.expectEqual(@as(u64, 777), evm.stack.pop().?.data[0]);
+}

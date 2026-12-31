@@ -38,14 +38,7 @@ fn execute(evm: *EVM) !void {
     const offset_big = evm.stack.pop() orelse return error.StackUnderflow;
     const size_big = evm.stack.pop() orelse return error.StackUnderflow;
 
-    // Convert to usize
-    if (!offset_big.fitsInU64() or !size_big.fitsInU64()) {
-        // Push 0 on failure (address creation failed)
-        try evm.stack.push(evm.allocator, BigInt.zero());
-        return;
-    }
-    const offset: usize = @intCast(offset_big.data[0]);
-    const size: usize = @intCast(size_big.data[0]);
+    const init_code = try evm.expandMemory(offset_big, size_big, 0);
 
     // Check call depth
     if (evm.call_stack.depth() >= 1024) {
@@ -61,14 +54,6 @@ fn execute(evm: *EVM) !void {
         return;
     }
     const sender_nonce: u64 = if (evm.accounts.get(evm.current_address)) |acc| acc.nonce else 0;
-
-    // Read init_code from memory.
-    try evm.memory.ensureCapacity(evm.allocator, offset + size);
-    var init_code = try evm.allocator.alloc(u8, size);
-    defer evm.allocator.free(init_code);
-    for (0..size) |i| {
-        init_code[i] = evm.memory.loadByte(offset + i);
-    }
 
     // The created address derives from the sender's nonce, and CREATE bumps it.
     try evm.noteRead(StateKey.nonceOf(evm.current_address));

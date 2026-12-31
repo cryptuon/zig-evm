@@ -555,6 +555,9 @@ pub const EVM = struct {
             // Memory operations
             .MLOAD, .MSTORE, .MSTORE8 => 3,
             .MSIZE => 2,
+            .RETURN, .REVERT => 0,
+            // These handlers charge their own base gas.
+            .LOG0, .LOG1, .LOG2, .LOG3, .LOG4, .CREATE, .CREATE2, .CALL, .CALLCODE, .DELEGATECALL, .STATICCALL => 0,
 
             // Storage operations
             .SLOAD => 0, // EIP-2929 cold/warm cost charged in-opcode
@@ -571,6 +574,28 @@ pub const EVM = struct {
             // Other operations with default costs
             else => 3,
         };
+    }
+
+    fn memoryCost(words: u128) u128 {
+        return 3 * words + words * words / 512;
+    }
+
+    /// Charge growth and any per-word work before allocating. The returned
+    /// window is valid until the next expansion of this frame's memory.
+    pub fn expandMemory(self: *EVM, offset: BigInt, size: BigInt, gas_per_word: u64) ![]u8 {
+        if (size.isZero()) return self.memory.data.items[0..0];
+        if (!offset.fitsInU64() or !size.fitsInU64()) return error.OutOfGas;
+        const end = std.math.add(u64, offset.data[0], size.data[0]) catch return error.OutOfGas;
+
+        // Widen before rounding and squaring, even for an end near maxInt(u64).
+        const words = (@as(u128, end) + 31) / 32;
+        const old_words = (@as(u128, self.memory.size()) + 31) / 32;
+        const growth = memoryCost(words) -| memoryCost(old_words);
+        const work = ((@as(u128, size.data[0]) + 31) / 32) * gas_per_word;
+        const bytes = std.math.cast(usize, words * 32) orelse return error.OutOfGas;
+        try self.consumeGas(std.math.cast(u64, growth + work) orelse return error.OutOfGas);
+        self.memory.ensureCapacity(self.allocator, bytes) catch return error.OutOfGas;
+        return self.memory.data.items[@intCast(offset.data[0])..@intCast(end)];
     }
 
     pub fn consumeGas(self: *EVM, amount: u64) !void {

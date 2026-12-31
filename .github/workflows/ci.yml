@@ -19,6 +19,9 @@ jobs:
   test:
     name: Test
     runs-on: ${{ matrix.os }}
+    # A macOS job normally finishes in about a minute. Cap it so a stuck
+    # runner cannot hold the run open for hours.
+    timeout-minutes: ${{ matrix.os == 'macos-15' && 25 || 60 }}
     strategy:
       fail-fast: false
       matrix:
@@ -52,6 +55,7 @@ jobs:
   build:
     name: Build
     runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ matrix.os == 'macos-15' && 25 || 60 }}
     strategy:
       fail-fast: false
       matrix:
@@ -59,6 +63,14 @@ jobs:
         # macOS 26 SDK on the macos-latest image (undefined libSystem symbols).
         os: [ubuntu-latest, macos-15, windows-latest]
         optimize: [Debug, ReleaseFast, ReleaseSmall]
+        # macOS runners are scarce and queue for a long time, so macOS builds
+        # only ReleaseFast (the release configuration). Linux and Windows keep
+        # the full matrix, and the Test job still runs on macOS.
+        exclude:
+          - os: macos-15
+            optimize: Debug
+          - os: macos-15
+            optimize: ReleaseSmall
 
     steps:
       - name: Checkout

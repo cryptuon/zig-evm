@@ -373,8 +373,8 @@ test "memory gas: call windows and creation" {
         try expectMemoryGas(op, if (value) &.{ 0, 42, 0, 32, 1, 64, 1 } else &.{ 0, 42, 32, 1, 64, 1 }, 100 + 9);
         try expectMemoryGas(op, if (value) &.{ 0, 42, 0, 64, 1, 32, 1 } else &.{ 0, 42, 64, 1, 32, 1 }, 100 + 9);
     }
-    try expectMemoryGas(.CREATE, &.{ 0, 32, 33 }, 32000 + 9);
-    try expectMemoryGas(.CREATE2, &.{ 0, 32, 33, 0 }, 32000 + 12 + 9);
+    try expectMemoryGas(.CREATE, &.{ 0, 32, 33 }, 32000 + 4 + 9);
+    try expectMemoryGas(.CREATE2, &.{ 0, 32, 33, 0 }, 32000 + 4 + 12 + 9);
 }
 
 test "memory gas: MSTORE rejects oversized offsets before allocation" {

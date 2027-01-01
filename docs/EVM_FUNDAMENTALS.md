@@ -10,7 +10,7 @@
 7. [Opcodes Reference](#opcodes-reference)
 8. [Transaction Lifecycle](#transaction-lifecycle)
 9. [Smart Contracts](#smart-contracts)
-10. [Parallel Execution Concepts](#parallel-execution)
+10. [Parallel Execution Concepts](#why-parallel-execution)
 11. [Implementation Examples](#examples)
 12. [Advanced Topics](#advanced-topics)
 
